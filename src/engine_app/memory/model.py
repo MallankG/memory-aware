@@ -137,7 +137,9 @@ class LayoutMemoryModel:
         table = self.calibration
         if temporary > point.observed:
             table = table.record(replace(point, observed=temporary))
-        corrected = measured > predicted
+        # Reusable buffers count as in use and can hide a low estimate in the total. They may be
+        # released before the next operation, so compare the temporary memory by itself too.
+        corrected = measured > predicted or temporary > self.calibration.transient(op)
         if corrected:
             table = table.raised(op, temporary)
         model = self if table is self.calibration else replace(self, calibration=table)

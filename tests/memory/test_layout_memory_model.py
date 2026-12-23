@@ -227,3 +227,14 @@ def test_a_correction_leaves_other_kinds_and_smaller_shapes_alone() -> None:
     assert seen.model.transient(Operation("decode", big, big, 256))[UNIFIED] == 4800 * MIB
     for op in (Operation("decode", small, small, 256), Operation("prefill", big, big, 256)):
         assert seen.model.transient(op) == model.transient(op)
+
+
+def test_reusable_buffers_do_not_hide_a_low_estimate() -> None:
+    """Spare buffers raise the prediction, but they can be gone at the next operation."""
+    model = LayoutMemoryModel(DENSE, one_point("decode", 0))
+    active, spare, temporary = 1000 * MIB, 1024 * MIB, 900 * MIB
+    facts = {UNIFIED: PoolFacts(8192 * MIB, active, active + spare)}
+    seen = model.observe(DECODE, facts, {}, reading(active, 0), reading(active, active + temporary))
+    assert seen.measured < seen.predicted
+    assert seen.corrected
+    assert seen.model.transient(DECODE)[UNIFIED] >= temporary
