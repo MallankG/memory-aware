@@ -28,7 +28,7 @@ All must pass. Missing or invalid data means "not evaluable", which is not a pas
 | Decision | Answer | Confirmed |
 | --- | --- | --- |
 | Absolute limit for p95 time to first text | 5 seconds, instead of the proposed 2 | 2026-12-23 22:48 UTC |
-| Reference Mac | MacBook Air M4 with 16 GB, using the default 7B model | 2026-12-23 22:48 UTC |
+| Reference Mac | MacBook Air M4 with 16 GB, using the default 7B model | 2026-12-23 22:45 UTC |
 
 The coordinating session passed both answers on from the owner.
 
