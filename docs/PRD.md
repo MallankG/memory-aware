@@ -83,7 +83,7 @@ clients, status page, CLI
 | `policy` | Decide admissions, placement, next group and victims | Do I/O, read a clock, or import a backend |
 | `memory` | Price layouts, keep the reservation ledger | Touch the device |
 | `engine` | Run the decision loop and be the only owner of device state | Handle HTTP |
-| `backends/*` | Load and step a model, price its own cache layout | Make scheduling choices |
+| `backends/*` | Load and step a model, report its cache geometry | Make scheduling choices |
 | `platforms/*` | Memory readings, pressure, paths, file safety, process control | Contain product rules |
 | `worker` | Host the engine in its own process | Read client keys |
 | `gateway` | API, authentication, streaming, worker supervision | Import a model library |
@@ -159,81 +159,35 @@ A new adapter is complete when it passes the shared conformance suite, publishes
 
 These definitions are built first and then frozen. Everything else depends on them. Names may gain fields, but the meaning here is binding.
 
+The code in `src/engine_app/contracts/` is the source of truth. This table says where to look.
+
+| File | Defines |
+| --- | --- |
+| `enums.py` | Classes, states and their legal moves, pressure levels, finish reasons, reason codes |
+| `errors.py` | Public error codes with HTTP status, and the exceptions a backend may raise |
+| `memory.py` | `Pool`, `RowShape`, `GroupShape`, `Operation`, `CacheGeometry`, and `MemoryModel`, which prices layouts |
+| `requests.py` | Messages, sampling, `ModelRef`, `Limits`, `Settings`, `Catalog` |
+| `backend.py` | `ModelBackend`, `Tokenizer`, `Capabilities`, `StepResult` |
+| `platform.py` | `Platform`, `Clock`, readings, pressure events and marks |
+| `policy.py` | `Snapshot`, `Plan` and the three policy functions |
+| `messages.py` | Gateway and worker messages, and their framing |
+| `status.py` | The status report used by the worker, the status route and the status page |
+| `gateway.py` | `Authenticator`, `WorkerClient`, `RequestRegistry`, `GatewayContext` |
+
+The policy has three pure functions, exported from `engine_app.policy`:
+
 ```python
-class ServiceClass(StrEnum): INTERACTIVE; NORMAL; BACKGROUND
-class PressureLevel(StrEnum): NORMAL; CONSTRAINED; CRITICAL; UNKNOWN
-
-PoolId = str                      # "unified", "gpu:0", "host"
-Bytes = Mapping[PoolId, int]      # whole bytes, one entry per pool
-
-@dataclass(frozen=True)
-class Pool:
-    id: PoolId
-    kind: Literal["unified", "device", "host"]
-    total: int
-    budget: int
-
-@dataclass(frozen=True)
-class RowShape:
-    prompt_tokens: int
-    max_output_tokens: int
-
-@dataclass(frozen=True)
-class GroupShape:
-    rows: tuple[RowShape, ...]
-
-@dataclass(frozen=True)
-class Operation:
-    kind: Literal["prefill", "decode", "join", "remove", "finish_prefill"]
-    before: GroupShape
-    after: GroupShape
-    chunk_tokens: int
-
-class CostModel(Protocol):        # pure, no device access
-    def reserved(self, shape: GroupShape) -> Bytes: ...
-    def transient(self, op: Operation) -> Bytes: ...
-    def padding_share(self, shape: GroupShape) -> Fraction: ...
-
-@dataclass(frozen=True)
-class Capabilities:
-    max_rows_per_group: int
-    max_groups: int
-    dynamic_chunk: bool
-    mixed_step: bool              # one step may advance prefill and decode
-    cache_layout: Literal["dense", "cells"]
-
-class ModelBackend(Protocol):     # called only from the engine's owner thread
-    def load(self, model: ModelRef, budgets: Bytes) -> ModelInfo: ...
-    def capabilities(self) -> Capabilities: ...
-    def cost_model(self) -> CostModel: ...
-    def create_group(self) -> GroupId: ...
-    def add_row(self, group: GroupId, row: RowSpec) -> RowId: ...
-    def step(self, group: GroupId, chunk_tokens: int) -> StepResult: ...
-    def remove_rows(self, group: GroupId, rows: Sequence[RowId]) -> None: ...
-    def destroy_group(self, group: GroupId) -> None: ...
-    def release_unused(self) -> None: ...
-    def synchronize(self) -> None: ...
-    def measure(self) -> BackendMemory: ...
-    def close(self) -> None: ...
-
-class Tokenizer(Protocol):
-    def render(self, messages: Sequence[Message]) -> list[int]: ...
-    def detokenizer(self) -> IncrementalDetokenizer: ...
-
-class Platform(Protocol):
-    def pools(self) -> Sequence[Pool]: ...
-    def read_memory(self) -> MemoryReading: ...
-    def pressure_events(self) -> AsyncIterator[PressureEvent]: ...
-    def paths(self) -> AppPaths: ...
-    def write_private(self, path: Path, data: bytes) -> None: ...
-    def stop_process(self, pid: int, grace_s: float) -> None: ...
-
-def decide(snapshot: Snapshot, limits: Limits) -> Plan: ...
+def decide(snapshot: Snapshot, limits: Limits, memory: MemoryModel) -> Plan: ...
+def check_alone(shape, facts, limits, memory) -> Bytes | None: ...
+def update_pressure(state, reading, marks) -> PressureState: ...
 ```
 
-- `Snapshot` holds the time, waiting requests, groups, reservations, readings, pressure, bypass counts, class-cycle position and configuration generation. It holds no text and no token IDs.
-- `Plan` holds admissions with placement, the next group and chunk size, expirations, victims, and one reason code per considered request.
+- `Snapshot` holds the time, waiting requests, groups, memory facts, pressure, class-cycle position and configuration generation. It holds no text and no token IDs. It can be saved as JSON and replayed.
+- `Plan` holds expirations, at most one victim, admissions with placement, the next group and chunk size, and one reason code per considered request.
 - `StepResult` lists, per row, prompt tokens consumed, token IDs produced and the finish reason. It says exactly which rows advanced.
+- A backend reports its `CacheGeometry`. It does not price plans. `memory` turns the geometry and calibration data into prices, so there is one pricing implementation.
+- The platform reports system memory. The backend reports memory on a separate GPU, because only it can see that.
+- The backend stops a row on end tokens and on the reply limit. The engine handles stop strings, because they are text.
 
 ### Messages between gateway and worker
 
@@ -257,6 +211,7 @@ A version mismatch stops startup with a clear message. Unknown fields are ignore
 - **Fake backend.** Produces scripted tokens, uses simulated memory pools, supports both cache layouts, and can inject failures and memory spikes.
 - **Fake platform.** Replays memory readings and pressure events on a fake clock.
 - **Fake worker.** Speaks the message protocol from a script, so the gateway can be built without an engine.
+- **Fake memory model and gateway parts.** Let the policy, chat routes and operator routes be built before their neighbours exist.
 
 ## 6. Requirements
 
@@ -353,7 +308,9 @@ The cache is reserved when the model loads, so it belongs to the baseline. Rows 
 
 ### Does a plan fit?
 
-Evaluate this for every pool:
+The cache cells of a llama.cpp model form their own pool of kind `cells`, with no margin and no temporary memory. They are already part of W in the GPU pool, so counting K there as well would count them twice.
+
+Evaluate this for every other pool:
 
 ```text
 Projected peak = max(W + K, A + max(0, K - L)) + T + H
@@ -616,7 +573,7 @@ WP-01 -+- WP-02 -+
 2. **Edit only owned paths.** Section 12 lists them. No path has two owners in one wave.
 3. **Contracts are frozen after WP-01.** A change is its own small pull request with a decision record in `docs/adr/`. Affected packages rebase after it merges.
 4. **Depend on contracts, not on unfinished work.** Use the supplied fakes until integration.
-5. **No shared registration files.** Commands, routes, backends and platforms are discovered from their folders. WP-01 declares all planned dependencies, so later packages should not edit the lockfile. A new dependency follows rule 3.
+5. **No shared registration files.** Commands, routes, backends and platforms are discovered from their folders. `discovery.py` describes the file names. WP-01 declares all planned dependencies, so later packages should not edit the lockfile. A new dependency follows rule 3.
 6. **Integration packages fix wiring, not design.** WP-07, WP-15 and WP-19 may fix defects in earlier modules. Each fix needs a test in that module.
 7. **Leave a handoff note.** Each package adds `docs/handoff/WP-NN.md` with what works, how to run it, known gaps and any difference from this document.
 8. **State what was not tested.** Hardware results name the machine. A check skipped for lack of hardware is reported as skipped, never as passed.
@@ -629,7 +586,7 @@ Every package also owns `tests/<its module>/` and its handoff note. "Needs" list
 
 **WP-01 Contracts and skeleton**
 - Depends on: nothing
-- Owns: `src/engine_app/contracts/`, `backends/fake/`, `platforms/fake/`, `worker/fake.py`, `pyproject.toml`, lockfile, CI, `tests/conformance/`
+- Owns: `src/engine_app/contracts/`, `backends/fake/`, `platforms/fake/`, `worker/fake.py`, `gateway/{factory,deps,fake}.py`, `gateway/health/`, `cli/{main,version}.py`, `discovery.py`, `pyproject.toml`, lockfile, CI, `tests/conformance/`
 - Deliver: every type and message in section 5, three fakes, folder discovery, both conformance suites, import rules, CI on macOS, Linux and Windows
 - Done when: the fakes pass the conformance suites on all three systems, and a sample command and route are discovered without editing a shared file
 
