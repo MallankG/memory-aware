@@ -22,7 +22,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
-from engine_app.contracts.backend import BackendMemory
+from engine_app.contracts.backend import BackendMemory, ModelBackend, RowSpec
 from engine_app.contracts.enums import ServiceClass
 from engine_app.contracts.memory import GroupShape
 from engine_app.contracts.requests import ChatMessage
@@ -226,6 +226,17 @@ def digest_prompts(prompts: Mapping[str, Sequence[int]]) -> str:
     for id in sorted(prompts):
         sha.update(f"{id}:{','.join(map(str, prompts[id]))};".encode())
     return sha.hexdigest()
+
+
+def warm_up(backend: ModelBackend, prompt: Sequence[int], chunk_tokens: int) -> None:
+    """Run one short request, so the first timed step is like the others."""
+    backend.create_group(0)
+    backend.add_row(0, RowSpec("warm-up", tuple(prompt[:64]), 4))
+    while backend.step(0, chunk_tokens).rows:
+        pass
+    backend.destroy_group(0)
+    backend.synchronize()
+    backend.release_unused()
 
 
 def moments(records: Sequence[RequestRecord]) -> dict[str, float]:

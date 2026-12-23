@@ -4,8 +4,6 @@ How to produce and check the evidence for gate G1 (PRD section 13). There are no
 
 The reference Mac is a MacBook Air M4 with 16 GB. All three traces use the default 7B model and the automatic budget, which is 8,192 MiB on this Mac. The gate accepts only one model for all three traces.
 
-**TBC** marks what depends on the engine target of WP-07. Steps 1 to 4 work without it.
-
 ## Rules
 
 - Never look at an engine result before step 5 is committed.
@@ -81,13 +79,13 @@ Run this in the same terminal and type the three numbers from the decision recor
 read "GAP?Gap in seconds: "; read "RUNS?Pairs, at least 5: "; read "PAUSE?Pause in seconds: "
 ```
 
-**TBC:** the calibration step for this Mac. Both `fifo` and `engine` need it. If it writes tracked files, commit them here.
-
-Then test the settings on the baselines only:
+Then test the settings on the baselines only. This also measures how much temporary memory the model needs on this Mac, before any timed run. The control and the engine both plan with that table. How long it takes with the 7B model is not known yet. It uses up to the whole memory budget, so keep other applications closed.
 
 ```bash
-caffeinate -is uv run engine bench mixed --backend mlx --target mlx_lm --target fifo --model-path "$MODEL" --alias coder-7b --runs 1 --gap "${GAP:?}" --pause "${PAUSE:?}" --out bench/results/m1/raw/pilot
+caffeinate -is uv run engine bench mixed --backend mlx --target mlx_lm --target fifo --model-path "$MODEL" --alias coder-7b --runs 1 --gap "${GAP:?}" --pause "${PAUSE:?}" --calibration bench/results/m1/raw/calibration.json --out bench/results/m1/raw/pilot
 ```
+
+The table is kept in `calibration.json` and later commands add only the sizes that are missing. Do not edit it, and do not commit it before step 8: a tracked file that changes makes the commit unclean. If the measurement stops, run the command again. It continues from the file.
 
 Every request must be `finished`. The control refuses a question when 32 requests wait, and drops one that has waited 30 seconds. One lost request makes the whole comparison invalid. If that happens, choose a longer gap, record it and repeat this step. Do not change the gap after an engine run.
 
@@ -95,18 +93,18 @@ Every request must be `finished`. The control refuses a question when 32 request
 
 The baselines come first in the list. The first one also measures the arrival times. The runner alternates the order by itself and starts a new process for every run.
 
-**TBC:** `--target engine`, and any option it needs.
+Every report stores the calibration table it used.
 
 ```bash
-caffeinate -is uv run engine bench mixed --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --gap "${GAP:?}" --pause "${PAUSE:?}" --out bench/results/m1/raw/gate
+caffeinate -is uv run engine bench mixed --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --gap "${GAP:?}" --pause "${PAUSE:?}" --calibration bench/results/m1/raw/calibration.json --out bench/results/m1/raw/gate
 ```
 
 ```bash
-caffeinate -is uv run engine bench uniform --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --pause "${PAUSE:?}" --out bench/results/m1/raw/gate
+caffeinate -is uv run engine bench uniform --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --pause "${PAUSE:?}" --calibration bench/results/m1/raw/calibration.json --out bench/results/m1/raw/gate
 ```
 
 ```bash
-caffeinate -is uv run engine bench padding-heavy --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --pause "${PAUSE:?}" --out bench/results/m1/raw/gate
+caffeinate -is uv run engine bench padding-heavy --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --pause "${PAUSE:?}" --calibration bench/results/m1/raw/calibration.json --out bench/results/m1/raw/gate
 ```
 
 One mixed run lasts at least about 99 x gap. The whole mixed trace takes at least 3 x pairs x (99 x gap + pause).
