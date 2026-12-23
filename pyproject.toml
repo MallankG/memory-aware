@@ -1,0 +1,164 @@
+[project]
+name = "memory-aware-engine"
+version = "0.1.0"
+description = "Local inference service that shares one language model fairly within a memory budget"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi==0.168.4",
+  "filelock==4.7.0",
+  "huggingface-hub==2.8.0",
+  "platformdirs==4.16.0",
+  "prometheus-client==0.27.0",
+  "psutil==7.2.2",
+  "pydantic==2.14.4",
+  "tomlkit==0.15.3",
+  "typer==0.29.5",
+  "uvicorn==0.58.0",
+]
+
+[project.optional-dependencies]
+# Runs on Metal on a Mac and on the CPU on Linux.
+mlx = [
+  "mlx==0.33.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "mlx[cpu]==0.33.0; sys_platform == 'linux'",
+  "mlx-lm==0.32.2; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+  "transformers==5.27.1; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+]
+# Source only: needs a compiler, and CUDA tools for GPU support.
+llamacpp = ["llama-cpp-python==0.3.38", "nvidia-ml-py==13.620.70"]
+
+[project.scripts]
+engine = "engine_app.cli.main:main"
+
+[dependency-groups]
+dev = [
+  "httpx==0.29.0",
+  "hypothesis==6.177.3",
+  "import-linter==2.18",
+  "mypy==2.5.0",
+  "openai==3.76.1",
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "ruff==0.17.8",
+  "types-psutil",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/engine_app"]
+
+[tool.uv]
+environments = [
+  "sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+mypy_path = ["src", "tests"]
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["mlx.*", "mlx_lm.*", "llama_cpp.*", "pynvml.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib --strict-markers"
+testpaths = ["tests"]
+pythonpath = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "metal: needs Apple silicon",
+  "cuda: needs an NVIDIA GPU",
+]
+
+[tool.importlinter]
+root_package = "engine_app"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "contracts imports no other project module"
+type = "forbidden"
+source_modules = ["engine_app.contracts"]
+forbidden_modules = [
+  "engine_app.backends", "engine_app.catalog", "engine_app.cli", "engine_app.config",
+  "engine_app.discovery", "engine_app.engine", "engine_app.gateway", "engine_app.memory",
+  "engine_app.platforms", "engine_app.policy", "engine_app.ui", "engine_app.worker",
+]
+
+[[tool.importlinter.contracts]]
+name = "policy imports only contracts"
+type = "forbidden"
+source_modules = ["engine_app.policy"]
+forbidden_modules = [
+  "engine_app.backends", "engine_app.catalog", "engine_app.cli", "engine_app.config",
+  "engine_app.discovery", "engine_app.engine", "engine_app.gateway", "engine_app.memory",
+  "engine_app.platforms", "engine_app.ui", "engine_app.worker",
+]
+
+[[tool.importlinter.contracts]]
+name = "memory imports only contracts"
+type = "forbidden"
+source_modules = ["engine_app.memory"]
+forbidden_modules = [
+  "engine_app.backends", "engine_app.catalog", "engine_app.cli", "engine_app.config",
+  "engine_app.discovery", "engine_app.engine", "engine_app.gateway", "engine_app.platforms",
+  "engine_app.policy", "engine_app.ui", "engine_app.worker",
+]
+
+[[tool.importlinter.contracts]]
+name = "engine imports only contracts, policy and memory"
+type = "forbidden"
+source_modules = ["engine_app.engine"]
+forbidden_modules = [
+  "engine_app.backends", "engine_app.catalog", "engine_app.cli", "engine_app.config",
+  "engine_app.discovery", "engine_app.gateway", "engine_app.platforms", "engine_app.ui",
+  "engine_app.worker",
+]
+
+[[tool.importlinter.contracts]]
+name = "adapters import only contracts"
+type = "forbidden"
+source_modules = ["engine_app.backends", "engine_app.platforms"]
+forbidden_modules = [
+  "engine_app.catalog", "engine_app.cli", "engine_app.config", "engine_app.discovery",
+  "engine_app.engine", "engine_app.gateway", "engine_app.memory", "engine_app.policy",
+  "engine_app.ui", "engine_app.worker",
+]
+
+[[tool.importlinter.contracts]]
+name = "the gateway never reaches the engine"
+type = "forbidden"
+source_modules = ["engine_app.gateway", "engine_app.ui"]
+forbidden_modules = [
+  "engine_app.backends", "engine_app.engine", "engine_app.memory", "engine_app.policy",
+]
+
+[[tool.importlinter.contracts]]
+name = "only backends import model libraries"
+type = "forbidden"
+source_modules = [
+  "engine_app.catalog", "engine_app.cli", "engine_app.config", "engine_app.contracts",
+  "engine_app.engine", "engine_app.gateway", "engine_app.memory", "engine_app.platforms",
+  "engine_app.policy", "engine_app.ui", "engine_app.worker",
+]
+forbidden_modules = ["llama_cpp", "mlx", "mlx_lm", "transformers"]
+allow_indirect_imports = true
