@@ -2,12 +2,12 @@
 
 import asyncio
 import os
-import signal
 import tempfile
-import time
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Literal
+
+import psutil
 
 from engine_app.contracts.enums import PressureLevel
 from engine_app.contracts.memory import MIB, UNIFIED, PoolCapacity
@@ -92,15 +92,12 @@ class FakePlatform:
         return path in self._private
 
     def stop_process(self, pid: int, grace_s: float) -> None:
-        # On Windows os.kill always terminates at once, which is enough for a fake.
         try:
-            os.kill(pid, signal.SIGTERM)
-            deadline = time.monotonic() + grace_s
-            while os.name == "posix" and time.monotonic() < deadline:
-                if os.waitpid(pid, os.WNOHANG)[0] == pid:
-                    return
-                time.sleep(0.01)
-            if os.name == "posix":
-                os.kill(pid, signal.SIGKILL)
-        except (ProcessLookupError, ChildProcessError, PermissionError):
-            return
+            process = psutil.Process(pid)
+            process.terminate()
+            try:
+                process.wait(grace_s)
+            except psutil.TimeoutExpired:
+                process.kill()
+        except psutil.Error:
+            return  # Already gone.
