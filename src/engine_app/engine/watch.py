@@ -1,0 +1,256 @@
+"""Memory and pressure as the engine sees them. Used only on the device thread."""
+
+from collections.abc import Mapping, Sequence
+
+from engine_app.contracts.backend import BackendMemory, ModelBackend, ModelInfo
+from engine_app.contracts.enums import PressureLevel
+from engine_app.contracts.memory import Bytes, Pool, PoolCapacity, PoolFacts, PoolId
+from engine_app.contracts.platform import Clock, MemoryReading, Platform, PressureEvent
+from engine_app.contracts.policy import Policy, PressureInput, PressureState
+from engine_app.contracts.status import PoolStatus
+
+READING_INTERVAL_S = 0.25
+SENSOR_STALE_S = 2.0
+
+
+class MemoryWatch:
+    def __init__(
+        self,
+        backend: ModelBackend,
+        platform: Platform,
+        policy: Policy,
+        clock: Clock,
+        budgets: Bytes,
+    ) -> None:
+        self._backend = backend
+        self._platform = platform
+        self._policy = policy
+        self._clock = clock
+        self._system = tuple(platform.pools())
+        self._pools = self._with_budgets((*self._system, *backend.device_pools()), budgets)
+        self._marks = platform.pressure_marks()
+        self._cells: Pool | None = None
+        self._overhead: dict[PoolId, int] = {}
+        """Process memory the backend does not know about, from the last reading."""
+        self._baseline: dict[PoolId, int] = {}
+        self._percent: dict[PoolId, int] = {}
+        self._native: PressureEvent | None = None
+        self._urgent = False
+        self._allocation_failed = False
+        self._trial_admitted = False
+        self._relieved_at: float | None = None
+
+    @staticmethod
+    def _with_budgets(found: Sequence[PoolCapacity], budgets: Bytes) -> tuple[Pool, ...]:
+        if {pool.id for pool in found} != set(budgets):
+            raise ValueError("every memory pool needs exactly one budget")
+        return tuple(Pool(p.id, p.kind, p.total, budgets[p.id]) for p in found)
+
+    def start(self, info: ModelInfo) -> None:
+        """Record the idle baseline. Call right after the model is loaded."""
+        self._cells = info.cells_pool
+        if info.geometry.pool not in {p.id for p in (*self._pools, info.cells_pool) if p}:
+            raise ValueError("the model keeps its cache in a pool without a budget")
+        now = self._clock.monotonic()
+        if self._platform.pressure_source == "native":
+            # No signal yet. This goes stale by itself if none ever arrives.
+            self._native = self._native or PressureEvent(now, PressureLevel.NORMAL)
+        self.state = PressureState(since=now)
+        self.measure()
+        self.release_unused()
+        self._read(now)
+        self._baseline = {pool.id: self._in_use(pool.id) for pool in self._pools}
+
+    # Measuring
+
+    def measure(self) -> BackendMemory:
+        """Device work must be finished first, or its memory would be missed."""
+        self._backend.synchronize()
+        self.usage = self._backend.measure()
+        return self.usage
+
+    def release_unused(self) -> None:
+        if any(self.usage.pooled.values()):
+            self._backend.release_unused()
+            self.measure()
+
+    def make_room(self, projected: Bytes) -> None:
+        """Release reusable buffers if they do not fit beside a projected peak.
+
+        They are not counted as memory in use, because the library reuses them first. They
+        still have to fit in the budget.
+        """
+        if any(
+            projected.get(p.id, 0) + self.usage.pooled.get(p.id, 0) > p.budget for p in self._pools
+        ):
+            self.release_unused()
+
+    def refresh(self) -> None:
+        """Measure, and update the pressure state when a reading is due.
+
+        Recovery counts readings that are 250 ms apart, so good news waits for its turn.
+        Bad news does not.
+        """
+        self.measure()
+        if not self._within_budget():
+            self.release_unused()
+        now = self._clock.monotonic()
+        overrun = self.state.level is PressureLevel.NORMAL and not self._within_budget()
+        if now >= self._next_reading or self._urgent or overrun:
+            self._read(now)
+
+    @property
+    def wait_s(self) -> float:
+        """Seconds until the next reading is due."""
+        if self._urgent:
+            return 0.0
+        return max(0.0, self._next_reading - self._clock.monotonic())
+
+    @property
+    def reading_at(self) -> float:
+        return self._reading.at
+
+    def _read(self, now: float) -> None:
+        self._reading: MemoryReading = self._platform.read_memory()
+        self._next_reading = now + READING_INTERVAL_S
+        self._urgent = False
+        available = self._reading.available
+        complete = all(pool.id in available for pool in self._system)
+        self._percent = (
+            {p.id: 100 * available[p.id] // p.total for p in self._system} if complete else {}
+        )
+        if (process := self._reading.process_bytes) is not None:
+            for pool in self._system:
+                known = self.usage.active.get(pool.id, 0) + self.usage.pooled.get(pool.id, 0)
+                self._overhead[pool.id] = max(0, process - known)
+        before = self.state.level
+        self._update()
+        if self.state.level is not PressureLevel.NORMAL and any(self.usage.pooled.values()):
+            self.release_unused()
+            if self.state.level is PressureLevel.CRITICAL and before is not PressureLevel.CRITICAL:
+                self.relieved()
+
+    def _update(self) -> None:
+        native = self._native
+        self.state = self._policy.update_pressure(
+            self.state,
+            PressureInput(
+                now=self._clock.monotonic(),
+                reading_at=self._reading.at,
+                available_percent=self._percent,
+                native_level=native.level if native else None,
+                native_at=native.at if native else None,
+                within_budget=self._within_budget(),
+                allocation_failed=self._allocation_failed,
+                trial_admitted=self._trial_admitted,
+            ),
+            self._marks,
+        )
+        self._allocation_failed = self._trial_admitted = False
+
+    # News that affects pressure
+
+    def native_event(self, event: PressureEvent) -> None:
+        if self._platform.pressure_source != "native":
+            return
+        worse = event.level in (PressureLevel.CONSTRAINED, PressureLevel.CRITICAL)
+        self._urgent |= worse and (self._native is None or event.level is not self._native.level)
+        self._native = event
+
+    def allocation_failed(self) -> None:
+        self._allocation_failed = self._urgent = True
+
+    def trial_admitted(self) -> None:
+        """Take a reading before the next decision, once the trial has run its first step."""
+        self._trial_admitted = self._urgent = True
+
+    def relieved(self) -> None:
+        """Memory was just given back, so older readings no longer justify a victim."""
+        now = self._clock.monotonic()
+        self._relieved_at = now
+        self._next_reading = now + READING_INTERVAL_S
+
+    def may_cancel_victim(self) -> bool:
+        """False until pressure has been measured again after the last relief.
+
+        A native critical signal repeats at most once a second. Acting twice on one signal
+        would cancel more requests than the event needed.
+        """
+        relieved = self._relieved_at
+        if relieved is None or self._clock.monotonic() - relieved >= SENSOR_STALE_S:
+            return True
+        if self._reading.at < relieved + READING_INTERVAL_S:
+            return False
+        if any(percent < self._marks.critical for percent in self._percent.values()):
+            return True
+        native = self._native
+        return native is None or native.level is not PressureLevel.CRITICAL or native.at > relieved
+
+    # Views
+
+    def _in_use(self, pool: PoolId) -> int:
+        return self.usage.active.get(pool, 0) + self._overhead.get(pool, 0)
+
+    def _within_budget(self) -> bool:
+        return all(
+            self._in_use(pool.id) + self.usage.pooled.get(pool.id, 0) <= pool.budget
+            for pool in self._pools
+        )
+
+    def facts(self, reserved: Bytes) -> Mapping[PoolId, PoolFacts]:
+        live = {
+            pool: min(size, reserved.get(pool, 0)) for pool, size in self.usage.live_cache.items()
+        }
+        result = {
+            p.id: PoolFacts(p.budget, self._baseline[p.id], self._in_use(p.id), live.get(p.id, 0))
+            for p in self._pools
+        }
+        if (cells := self._cells) is not None:
+            # The supply was allocated at load, so only cells in use count.
+            used = live.get(cells.id, 0)
+            result[cells.id] = PoolFacts(cells.budget, 0, used, used)
+        return result
+
+    def idle_facts(self) -> Mapping[PoolId, PoolFacts]:
+        result = {
+            p.id: PoolFacts(p.budget, self._baseline[p.id], self._baseline[p.id])
+            for p in self._pools
+        }
+        if self._cells is not None:
+            result[self._cells.id] = PoolFacts(self._cells.budget, 0, 0)
+        return result
+
+    def missing_sensors(self) -> tuple[str, ...]:
+        missing = []
+        if not self._percent:
+            missing.append("available_memory")
+        if self._reading.process_bytes is None:
+            missing.append("process_memory")
+        native = self._native
+        if native is not None and self._clock.monotonic() - native.at > SENSOR_STALE_S:
+            missing.append("pressure")
+        return tuple(missing)
+
+    def pool_status(self, reserved: Bytes) -> tuple[PoolStatus, ...]:
+        facts = self.facts(reserved)
+        pools = (*self._pools, *((self._cells,) if self._cells else ()))
+        return tuple(
+            PoolStatus(
+                id=pool.id,
+                kind=pool.kind,
+                total=pool.total,
+                budget=pool.budget,
+                baseline=facts[pool.id].baseline,
+                in_use=facts[pool.id].in_use if self._is_measured(pool.id) else None,
+                reserved=reserved.get(pool.id, 0),
+                available=self._reading.available.get(pool.id),
+            )
+            for pool in pools
+        )
+
+    def _is_measured(self, pool: PoolId) -> bool:
+        return (
+            pool in self.usage.active
+            or pool in self.usage.live_cache
+            or self._reading.process_bytes is not None
+        )
