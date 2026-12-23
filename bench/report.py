@@ -9,8 +9,8 @@ from typing import Literal
 
 from engine_app.contracts.codec import from_json, to_json
 
-from .compare import Comparison, compare
-from .environment import Condition, Machine
+from .compare import Comparison, compare, drift
+from .environment import UNKNOWN, Condition, Machine
 from .metrics import OUTCOMES, Metrics, RunResult, measure
 from .timing import StepCost
 from .trace import Trace
@@ -37,6 +37,10 @@ class Environment:
     machine: Machine
     conditions: tuple[Condition, ...]
     """Read just before each entry of Report.runs."""
+    code: str = UNKNOWN
+    """Commit of this repository, see environment.code_version."""
+    pause_s: float = 0.0
+    """Rest before every run, the same for every system."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +139,8 @@ def markdown(report: Report) -> str:
         f"- Machine: {m.model}, {m.processor}, {m.cores} cores, {m.memory_bytes // 1024**2:,} MiB",
         f"- System: {m.system} {m.system_version}, {m.architecture}, Python {m.python}",
         f"- Packages: {', '.join(f'{k} {v}' for k, v in sorted(m.packages.items()))}",
+        f"- Code: {report.environment.code}",
+        f"- Pause before every run: {report.environment.pause_s:g} s",
         f"- Trace: seed {report.trace.seed}, SHA-256 `{report.trace_digest}`",
         f"- Run order: {', '.join(f'{number}:{target}' for number, target in report.run_order)}",
         f"- Created: {report.environment.created_at}",
@@ -156,6 +162,7 @@ def markdown(report: Report) -> str:
     lines += _metric_table(report)
     for comparison in report.comparisons:
         lines += _comparison_table(comparison)
+    lines += _drift_table(report)
     lines += [
         "",
         "Percentiles use the nearest-rank method. A request that did not finish counts as "
@@ -172,6 +179,20 @@ def _metric_table(report: Report) -> list[str]:
     lines.append(f"| --- | {' | '.join('---:' for _ in heads)} |")
     for name in names:
         cells = " | ".join(_show(name, m.values.get(name)) for m in report.metrics)
+        lines.append(f"| {name} | {cells} |")
+    return lines
+
+
+def _drift_table(report: Report) -> list[str]:
+    changes = {t: drift(report.runs, t) for t in dict.fromkeys(r.target for r in report.runs)}
+    names = sorted({name for change in changes.values() for name in change})
+    if not names:
+        return []
+    lines = ["", "## Drift", "", "Median of the later runs divided by the earlier ones.", ""]
+    lines += [f"| Value | {' | '.join(changes)} |"]
+    lines += [f"| --- | {' | '.join('---:' for _ in changes)} |"]
+    for name in names:
+        cells = " | ".join(f"{c[name]:.3f}" if name in c else "none" for c in changes.values())
         lines.append(f"| {name} | {cells} |")
     return lines
 

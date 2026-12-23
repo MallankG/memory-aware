@@ -38,6 +38,9 @@ def register(app: typer.Typer) -> None:
         gap: Annotated[
             float, typer.Option(min=0.001, help="Mean seconds between arrivals, built-in traces.")
         ] = 1.0,
+        pause: Annotated[
+            float, typer.Option(min=0, help="Seconds of rest before every run, to cool down.")
+        ] = 0.0,
         out: Annotated[Path, typer.Option(help="Folder for reports.")] = Path("bench-results"),
     ) -> None:
         """Replay a trace and write a report."""
@@ -76,6 +79,7 @@ def register(app: typer.Typer) -> None:
                 spec,
                 runs,
                 progress=lambda message: typer.echo(message, err=True),
+                pause_s=pause,
             )
         except (SetupError, TraceError) as error:
             typer.echo(str(error), err=True)

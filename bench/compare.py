@@ -47,6 +47,23 @@ def compare(runs: Sequence[RunResult], candidate: str, baseline: str) -> Compari
     return Comparison(candidate, baseline, not problems, tuple(problems), ratios)
 
 
+def drift(runs: Sequence[RunResult], target: str) -> dict[str, float]:
+    """Later runs of one system divided by its earlier ones, to show heat or other slow change.
+
+    Compares the medians of the two halves. With an odd number of runs the middle one is left out.
+    """
+    values = [measure(r).values for r in sorted(runs, key=lambda r: r.run) if r.target == target]
+    half = len(values) // 2
+    result: dict[str, float] = {}
+    for name in values[0] if half else ():
+        known = [v for row in values if (v := row.get(name)) is not None]
+        if len(known) == len(values):
+            early, late = statistics.median(known[:half]), statistics.median(known[-half:])
+            if early:
+                result[name] = late / early
+    return result
+
+
 def _divide(a: float | None, b: float | None) -> float | None:
     return None if a is None or not b else a / b
 
