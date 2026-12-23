@@ -2,174 +2,191 @@
 
 How to produce and check the evidence for gate G1 (PRD section 13). There are no results here yet.
 
-Commands marked **TBC** depend on WP-05 or WP-07 and must be confirmed when those merge.
+The reference Mac is a MacBook Air M4 with 16 GB. All three traces use the default 7B model and the automatic budget, which is 8,192 MiB on this Mac. The gate accepts only one model for all three traces.
 
-## Before the first run
+**TBC** marks what depends on the engine target of WP-07. Steps 1 to 4 work without it.
 
-Do these in order. Do not look at any result before step 4 is done.
+## Rules
 
-1. Choose the reference Mac. The PRD recommends at least 24 GB, so that the 14B model can be tested.
-2. Read `docs/adr/0010-g1-decision.md`. Settle its open points.
-3. Confirm the absolute limit. 2 seconds is only proposed.
-4. Create `bench/results/m1/raw/<set>/manifest.json`, commit it, and note the commit in the decision record.
-5. Merge WP-05 and WP-07. Run every check on the Mac.
-6. Download the models in advance. Run `uv sync --extra mlx` from the committed lockfile.
+- Never look at an engine result before step 5 is committed.
+- Keep every report, also failed and repeated ones. Never edit one.
+- Do not repeat a run because its numbers look bad.
+- Do not commit, pull or change code between step 6 and the gate. The three reports must come from the same clean commit. New report files do not matter, because they are not tracked.
+- An interrupted `engine bench` writes no report. Note the time and reason in the decision record, then start that trace again.
 
-A result set is one folder. Use a new one if the machine, OS, power mode, code or any version changes, and for the round of changes allowed after a failed gate. Never delete an old one.
+## 1. Set up
 
-## Conditions to record
+Start in the folder of the checkout, on mains power, with Low Power Mode off and other applications closed. Put the Air on a hard surface in a cool place, with the lid open.
 
-| Item | Rule |
-| --- | --- |
-| Machine | Model, chip and memory. The same text in every run |
-| OS | Version and build, from `sw_vers` |
-| Power mode | Mains power, with the mode from `pmset -g`. Keep it for the whole set |
-| Versions | Engine commit, Python, MLX and MLX-LM. Commit the code first, so that the hash means something |
-| Model | Repository and exact revision. The mixed trace uses the default 7B model |
-| Budget | The same for engine and control. `null` for unmodified MLX-LM |
-
-Close other applications, turn off sleep, and leave the Mac alone during a pair. Warm up each system in the same way, and leave the warm-up out of the record.
-
-## Traces
-
-| Trace | Systems | Needs |
-| --- | --- | --- |
-| `mixed` | `engine`, `fifo`, `mlx_lm` | At least one request marked as a review |
-| `uniform` | `engine`, `fifo`, `mlx_lm` | Arrivals fast enough to keep every system busy. Otherwise the trace measures its own arrival rate, and the evaluator cannot see that |
-| `padding_heavy` | `engine`, `fifo` | A model and budget that fill memory. PRD section 7: the 14B model with at least 24 GB, the 7B model with 16 GB, or a deliberately low budget. Not the 1.5B model |
-
-Every run needs at least 100 interactive requests. All systems in a pair replay exactly the same requests at the same times.
-
-## Run order
-
-One pair is one run of each listed system on one trace, in a fresh process each time. Do at least five pairs per trace, numbered from 1.
-
-1. Run odd pairs in the order `fifo`, `engine`, `mlx_lm`.
-2. Run even pairs in the reverse order. For `padding_heavy`, leave out `mlx_lm`.
-3. If a run fails, still run the other systems in the pair.
-4. If a pair cannot be finished, keep what ran, take the next number and repeat the same order. The alternation then continues across complete pairs.
-
-Choose the number of pairs before starting. Do not add pairs because a result is close. Add one only to replace a pair that could not be used, and say so in the decision record.
+Install `uv` if it is missing, then open a new terminal in the same folder:
 
 ```bash
-uv run engine bench mixed   # TBC: system, model, budget, pair number and output folder
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-## When to stop
+```bash
+uv sync --extra mlx
+uv run pytest
+git status --short
+sw_vers
+pmset -g batt
+pmset -g | grep -E 'lowpowermode|powermode'
+```
+
+- The tests must pass, and `git status` must print nothing.
+- The last command must print a line ending in `0`. If it prints nothing, stop and report it. The gate refuses reports without a power mode, so the reader in `bench/environment.py` must be fixed first.
+
+## 2. Get the default model
+
+About 4.1 GiB.
+
+```bash
+export MODEL="$HOME/models/coder-7b"
+uv run hf download mlx-community/Qwen2.5-Coder-7B-Instruct-4bit --revision 019cc73c45c770444708a6dd8690c66243cc5c80 --local-dir "$MODEL"
+uv run python -c "import os, pathlib, bench.runner as r; print(r.model_revision(pathlib.Path(os.environ['MODEL'])))"
+```
+
+The last command must print `files-d0d28795e667bd3e`. The gate refuses any other model.
+
+## 3. Speed check
+
+One question of 512 tokens, alone, on unmodified MLX-LM. It is not a gate trace.
+
+```bash
+caffeinate -is uv run engine bench bench/results/m1/speed-check.json --backend mlx --target mlx_lm --model-path "$MODEL" --alias coder-7b --runs 3 --pause 60 --out bench/results/m1/raw/speed-check
+```
+
+Read these from "Values per run" and take the median:
+
+| Symbol | Meaning | From the report |
+| --- | --- | --- |
+| T | Time to read one question | `ttft_p50_s.interactive` |
+| C | Time to answer one question alone | `completion_s.interactive` |
+| P | Prompt tokens per second | `512 / T` |
+| D | Reply tokens per second | `63 / (C - T)` |
+
+If T alone is above 5 seconds, the absolute limit cannot be met. Stop and tell the owner.
+
+## 4. Choose the gap
+
+`--gap` is the mean time between questions in `mixed`. The default of 1 second may be far too short for this Mac. See [the conflict](#the-gap-conflict) below. The owner has to decide this, and whether the trace changes.
+
+## 5. Fix the settings
+
+Write the gap, the pause and the number of pairs in `docs/adr/0010-g1-decision.md`, and commit it. The pause lets the fanless Air cool down. It comes before every run of every system and is stored in the report. 120 seconds is a proposal, not a measured need.
+
+Run this in the same terminal and type the three numbers from the decision record. It works in the default shell of macOS.
+
+```bash
+read "GAP?Gap in seconds: "; read "RUNS?Pairs, at least 5: "; read "PAUSE?Pause in seconds: "
+```
+
+**TBC:** the calibration step for this Mac. Both `fifo` and `engine` need it. If it writes tracked files, commit them here.
+
+Then test the settings on the baselines only:
+
+```bash
+caffeinate -is uv run engine bench mixed --backend mlx --target mlx_lm --target fifo --model-path "$MODEL" --alias coder-7b --runs 1 --gap "${GAP:?}" --pause "${PAUSE:?}" --out bench/results/m1/raw/pilot
+```
+
+Every request must be `finished`. The control refuses a question when 32 requests wait, and drops one that has waited 30 seconds. One lost request makes the whole comparison invalid. If that happens, choose a longer gap, record it and repeat this step. Do not change the gap after an engine run.
+
+## 6. Run the three traces
+
+The baselines come first in the list. The first one also measures the arrival times. The runner alternates the order by itself and starts a new process for every run.
+
+**TBC:** `--target engine`, and any option it needs.
+
+```bash
+caffeinate -is uv run engine bench mixed --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --gap "${GAP:?}" --pause "${PAUSE:?}" --out bench/results/m1/raw/gate
+```
+
+```bash
+caffeinate -is uv run engine bench uniform --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --pause "${PAUSE:?}" --out bench/results/m1/raw/gate
+```
+
+```bash
+caffeinate -is uv run engine bench padding-heavy --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --pause "${PAUSE:?}" --out bench/results/m1/raw/gate
+```
+
+One mixed run lasts at least about 99 x gap. The whole mixed trace takes at least 3 x pairs x (99 x gap + pause).
+
+Leave the Mac alone and on mains power. Stop when:
 
 | Event | Action |
 | --- | --- |
-| A run crashes or hangs because of the system under test | Record it as `failed` with a reason. Continue |
-| Power cut, sleep, other load, or you stop it | Record it as `aborted` with a reason. Continue |
-| Allocation failure in the engine | Record it. The gate has failed. Finish the current pair, then look for the cause |
-| Heavy swapping or critical memory pressure on the Mac | Stop. Record the run as `aborted`, or as `failed` if the system under test caused it |
-| Machine, OS, power mode or a version changed | Stop. Start a new result set |
-| All planned pairs are done | Stop. Do not run more |
+| Heavy swapping, or macOS warns about memory | Stop with Ctrl-C. Record it |
+| The Mac slept, lost mains power or ran something else | Stop, record it, and run that trace again |
+| A run crashes | Let it continue. The report keeps the failed run |
+| All three reports are written | Stop. Do not run more |
 
-Do not rerun something because its numbers look bad.
+## 7. Check for drift
 
-## Files
+Each report ends with a "Drift" table: the median of the later runs divided by the median of the earlier ones, for each system. 1.000 means no change. Without a fan, a slow rise in times suggests heat.
 
-```text
-bench/results/m1/raw/<set>/
-  manifest.json
-  runs/<trace>-<pair>-<system>.json
-```
+Alternating the order protects the ratios between systems, but not the absolute limit. Proposed rule: if `ttft_p95_s.interactive`, `completion_s` or `output_tokens_per_s` is outside 0.90 to 1.10 for any system, repeat that trace once with a longer pause. Use the new report whatever it says, keep both, and record it. The gate does not check this.
 
-Commit every record, including failed and aborted runs. Only gate records belong in `runs/`. Prompt and reply text never goes in a record. Put the original WP-05 output beside `runs/`, for example in `original/`.
+## 8. Run the gate
 
-This is format 1. It is JSON in UTF-8. Every field must be present. Times are whole microseconds from the start of the run. Sizes are whole bytes. Extra fields are ignored.
-
-`manifest.json`, fixed before the first run:
-
-| Field | Meaning |
-| --- | --- |
-| `format` | `1` |
-| `reference_machine` | Must equal `environment.machine` in the runs |
-| `default_model` | Must equal `model` in the mixed runs |
-| `first_text_limit_us` | The confirmed limit. The proposal is `2000000` |
-| `limit_confirmed_by`, `limit_confirmed_at` | Who confirmed it and when (ISO 8601 with offset). Both `null` until then |
-
-One run:
-
-| Field | Meaning |
-| --- | --- |
-| `format` | `1` |
-| `trace` | `mixed`, `uniform` or `padding_heavy` |
-| `pair` | Number from 1 |
-| `system` | `engine`, `fifo` or `mlx_lm` |
-| `status` | `completed`: the replay reached its end. `failed`: the system under test stopped it. `aborted`: something else did |
-| `status_reason` | Required text unless completed, otherwise `null` |
-| `started_at` | ISO 8601 with offset |
-| `environment` | `machine`, `memory_bytes`, `os`, `power_mode`, and `versions` with at least `engine`, `python`, `mlx`, `mlx_lm` |
-| `model` | Repository and revision |
-| `budget_bytes` | Memory budget, or `null` |
-| `planned_requests` | Requests in the trace, to detect a cut-off record |
-| `peak_gpu_bytes` | Highest GPU memory in use during the replay, or `null` if not measured |
-| `allocation_failures` | Count, or `null` if unknown. `0` means it was watched and none happened |
-| `requests` | List, see below |
-
-One request:
-
-| Field | Meaning |
-| --- | --- |
-| `id` | Unique in the run, the same in every system |
-| `class` | `interactive`, `normal` or `background` |
-| `review` | `true` for a long review whose completion time is compared |
-| `arrival_us` | Time scheduled by the trace, not the time of acceptance |
-| `prompt_tokens`, `max_output_tokens` | Size from the trace |
-| `outcome` | `completed`, `failed`, `rejected`, `canceled` or `expired` |
-| `first_text_us` | First non-empty text, or `null` |
-| `end_us` | Final event |
-| `output_tokens` | Tokens produced |
-
-`records.py` holds these types and `reader.py` reads the files. To accept another report format, write an adapter that returns a `ResultSet`. `evaluate.py` stays the same.
-
-## Check the results
+If a trace was repeated, use the highest number of that trace.
 
 ```bash
-uv run python -m bench.results.m1.evaluate bench/results/m1/raw/<set>
+uv run python -m bench.gate --reference --first-text-limit 5 --limit-confirmed 2026-12-23T22:48:00Z bench/results/m1/raw/gate/measured-mixed-1.json bench/results/m1/raw/gate/measured-uniform-1.json bench/results/m1/raw/gate/measured-padding-heavy-1.json | tee bench/results/m1/raw/gate/gate.txt
 ```
 
-Exit code 0 is pass, 1 is fail and 2 is incomplete. The output supports the decision. It does not replace it.
+Now fill in the results in the decision record, and commit everything:
 
-### How values are computed
+```bash
+git add bench/results/m1/raw docs/adr/0010-g1-decision.md
+git commit -m "WP-08: G1 raw data and decision"
+```
 
-- **Time to first text** is `first_text_us - arrival_us`, for interactive requests on the mixed trace. It includes waiting. A request that did not complete, or gave no text, counts as infinitely slow.
-- **p95** uses the nearest rank. Sort all *n* values ascending and take number `ceil(0.95 * n)`, counting from 1. With 100 requests this is the 95th, so five lost requests can be absorbed and six cannot. There is no interpolation.
-- **Review completion** is `end_us - arrival_us`. With several reviews in a run, their mean is used.
-- **Throughput** is output tokens of completed requests, divided by the time from first arrival to last end.
-- **Pairs** are combined by computing one engine-to-baseline ratio in each pair, then taking the median of the ratios. With an even count, it is the mean of the two middle ratios. Requests from different pairs are never pooled. The absolute limit uses the median of the engine's p95 values.
-- Comparisons are exact. A value equal to a threshold passes.
+## How the gate decides
 
-| Criterion | Value | Must be |
-| --- | --- | --- |
-| `first_text_vs_fifo` | engine p95 / control p95 | at most 0.75 |
-| `first_text_vs_mlx_lm` | engine p95 / MLX-LM p95 | at most 0.90 |
-| `first_text_absolute` | engine p95 | at most the confirmed limit |
-| `review_completion` | engine / MLX-LM | at most 1.30 |
-| `throughput_vs_fifo`, `throughput_vs_mlx_lm` | engine / baseline | at least 0.95 |
-| `peak_memory` | engine / control | at most 0.85 |
-| `allocation_failures` | count in all engine runs | 0 |
+Values are defined in `docs/handoff/WP-05.md`. In short, p95 is the nearest rank: the value at position `ceil(0.95 x n)` of the sorted waits. A question that did not finish counts as infinitely slow. Runs are paired by number, and each ratio is the median over the pairs. The absolute limit uses the median of the p95 values. A value exactly at a limit passes.
 
-### Failures
+Each criterion passes, fails or is `not evaluable`. G1 passes only if all of them pass. It is never evaluable when:
 
-- **Engine.** A failed run counts as the worst possible value for its pair. A lost review counts as infinitely slow. On `padding_heavy`, one lost request gives the worst memory value, because refusing work also saves memory.
-- **Baseline.** A failed run makes the pair unusable. So does a lost review, or any lost request on `uniform` and `padding_heavy`. On `mixed`, lost interactive requests are allowed, but a pass must also hold when they are left out of the baseline p95. Otherwise the criterion is incomplete.
-- An engine allocation failure fails the gate, even if other data is missing.
-- Every failed run and lost request is listed in the output.
+- a report is simulated, missing or given twice
+- a system has fewer than 5 runs, a missing run number or a repeated one, or the order did not alternate
+- the mixed trace has fewer than 100 interactive requests
+- the machine, OS, versions, commit, power mode or power source differ, or the commit or power mode is unknown
+- a run broke, or a request did not finish, in either system of a comparison
+- engine and control did not report the same memory budget
+- for the absolute limit: no `--reference`, no confirmation before the reports, not an Apple silicon Mac, or not the default model
 
-### Incomplete
+One engine allocation failure fails the gate, even if other data is missing.
 
-A criterion is incomplete, never passed, when any of these is true:
+The gate cannot see a report that was never given to it, so list every extra report in the decision record.
 
-- fewer than five usable pairs, or fewer than five in which the runs completed
-- fewer than 100 interactive requests, or a cut-off record
-- a missing pair number, a duplicate run or an unreadable file
-- a missing or changed machine, OS, power mode or version
-- runs of a pair did not replay the same requests, or a trace used different models or budgets
-- the order did not alternate
-- a missing measurement
-- for the absolute limit: not confirmed before the first run, not the reference machine, or not the default model
+## The gap conflict
 
-The gate fails if any criterion fails, and is incomplete if none fails but any is incomplete. The evaluator cannot see a run that was never recorded at the end of a series, so report those yourself.
+`mixed` has one review of 8,192 tokens, then 100 questions of 512 tokens at random times with a mean gap. The test should show questions competing with the review. Two things pull the gap in opposite directions.
+
+**Too short: overload.** Questions alone need more prompt reading than the Mac can do when
+
+> gap < 512 / P, which is the same as gap < T
+
+Replies need time too, so the real limit, called c here, lies between T and C. Below it the queue grows until the control refuses or drops requests, and nothing can be compared.
+
+**Too long: the review is over.** Questions start after the first review step, which is 2,048 tokens on MLX-LM. What is left of the review takes about W = 6,144 / P + 256 / D seconds alone. While questions take a share c / gap of the machine, the review lasts about W / (1 - c / gap). The number of questions that arrive during it is therefore about
+
+> N = W / (gap - c)
+
+At least 50 of 100 questions meet the review only if the gap is at most c + W / 50. That is a narrow window just above overload, where small changes in speed or heat decide the outcome.
+
+p95 looks at the slowest five or six questions. With N below 6, it says almost nothing about the review. With N of 6 or more, it mostly describes the questions that met the review.
+
+**Estimate for a base M4, not measured on this Mac.** Published llama.cpp figures give about 221 prompt tokens per second for a 7B Q4_0 model ([ggml-org/llama.cpp discussion 4167](https://github.com/ggml-org/llama.cpp/discussions/4167)). That is another runtime and another model. It gives T of about 2.3 s. The default gap of 1 second would then ask for more than twice what the Mac can read. Counting prompts only, a gap of 4.6 s would let about 12 questions meet the review. Use the speed check instead of these figures.
+
+**Options for the owner.** Nothing has been changed.
+
+| Option | What it changes |
+| --- | --- |
+| A. Keep the trace, with a gap between c and c + W / 20 | No code. About 20 or more questions meet the review. The rest arrive on a quiet Mac |
+| B. Several reviews in sequence, at a gap well above c | Most questions meet a review. A new trace version, longer runs, and a decision on how to compare the completion of several reviews. The gate now uses the slowest one |
+| C. One longer review, prompt or reply | More questions meet it. More memory per run on a 16 GB Mac, and no longer the 8,192-token review of the PRD demonstration |
+| D. Shorter questions | Lowers T and c. Departs from the 512-token questions of the PRD, and makes the 5-second limit easier |
+| E. Count only questions that arrive during the review | Measures the right thing. Fewer than the 100 requests the PRD asks for, unless more are added, and a change to the gate |
+
+Any change to the trace or the gate must be made and recorded before the first engine run.

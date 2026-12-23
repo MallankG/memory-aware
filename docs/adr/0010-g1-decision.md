@@ -8,69 +8,86 @@ Does the engine serve short interactive work better than a simple queue and bett
 
 ## Criteria
 
-From PRD section 13. `bench/results/m1/evaluate.py` checks them, and `bench/results/m1/README.md` defines each value.
+From PRD section 13. `bench/gate.py` checks them. `bench/results/m1/README.md` is the run protocol.
 
 | Trace | Criterion | Threshold | Result |
 | --- | --- | --- | --- |
 | Mixed | p95 time to first text against the first-in-first-out control | At least 25% lower | |
 | Mixed | p95 time to first text against unmodified MLX-LM | At least 10% lower | |
-| Mixed | p95 time to first text, default model, reference Mac | At most 2 seconds, **proposed** | |
+| Mixed | p95 time to first text, default model, reference Mac | At most 5 seconds | |
 | Mixed | Review completion against unmodified MLX-LM | At most 1.3 times | |
 | Uniform | Throughput loss against the control | At most 5% | |
 | Uniform | Throughput loss against unmodified MLX-LM | At most 5% | |
 | Padding-heavy | Peak GPU memory against the control | At least 15% lower | |
 | All three | Allocation failures in the engine | None | |
 
-All must pass. Missing data means incomplete, not passed.
+All must pass. Missing or invalid data means "not evaluable", which is not a pass. Simulated runs, other models and runs without an Apple silicon GPU can never satisfy the gate.
 
-Benchmark rules: at least five paired runs with 100 interactive requests each, alternating order, with machine, OS, power mode and versions recorded. Raw data and failed runs are published. A rejected request is never counted as fast.
+## Owner decisions made before any result
 
-## Owner decisions needed before any result is viewed
+| Decision | Answer | Confirmed |
+| --- | --- | --- |
+| Absolute limit for p95 time to first text | 5 seconds, instead of the proposed 2 | 2026-12-23 22:48 UTC |
+| Reference Mac | MacBook Air M4 with 16 GB, using the default 7B model | 2026-12-23 22:48 UTC |
+
+The coordinating session passed both answers on from the owner.
+
+**Why 5 seconds.** Reading a 512-token prompt alone is *estimated* at about 2.3 seconds on a base M4, so 2 seconds would probably fail even with no competing work. The estimate uses published llama.cpp figures of about 221 prompt tokens per second for a 7B Q4_0 model (ggml-org/llama.cpp discussion 4167). That is a different runtime and model. It was not measured on this Mac. The relative criteria did not change.
+
+**What follows from the Mac.** All three traces use the 7B model with the automatic budget of 8,192 MiB, which PRD section 7 allows on 16 GB. The 14B model is not tested.
+
+## Owner decisions still open
+
+Needed before the first engine run.
 
 | Decision | Proposal | Owner's answer | Date |
 | --- | --- | --- | --- |
-| Absolute limit for time to first text | 2 seconds | | |
-| Reference Mac | At least 24 GB, so the 14B model can be tested | | |
-| Model and budget for the padding-heavy trace | 14B with at least 24 GB, or another option in PRD section 7 | | |
 | Number of pairs per trace | 5 | | |
+| Pause before every run | 120 seconds | | |
+| Gap of the mixed trace, or a change to that trace | See below | | |
 | Readings of the PRD listed below | As listed | | |
+
+**The mixed trace may not fit this Mac.** With a short gap the questions alone overload it, at about gap < 512 / prompt tokens per second. With a long gap, most questions arrive after the single review has ended. The protocol gives the formulas and an estimate, and compares five options: a gap just above overload, several reviews in sequence, a longer review, shorter questions, or counting only the questions that meet the review. Decide after the speed check. The trace has not been changed.
 
 ## Readings of the PRD
 
-The gate text leaves these open. The stricter reading was chosen where there was one.
+The gate text leaves these open. `bench/gate.py` does the following.
 
 | Open point | Reading used |
 | --- | --- |
-| Whose time to first text | Interactive requests only |
-| Combining pairs | Median of the ratios within each pair |
+| Whose time to first text | Interactive requests only, from their scheduled arrival |
+| Combining pairs | Median of the ratios within each pair. For the absolute limit, median of the p95 values |
 | "Uniform short jobs lose at most 5%", against what | Both the control and unmodified MLX-LM |
-| Throughput | Output tokens of completed requests per second |
-| 100 interactive requests | In every run of every trace, not only the mixed one |
-| "No allocation failure" | In any engine run on the three gate traces. Baseline failures are only listed |
-| Failed engine runs | Kept, and counted as the worst value for the pair |
+| Throughput | Output tokens of finished requests per second |
+| 100 interactive requests | In every mixed run. The uniform and padding-heavy traces have none by design, so the rule cannot apply to them |
+| Review completion | The slowest background request |
+| "No allocation failure" | In any engine run on the three traces |
+| Requests that did not finish, and broken runs | The comparison is invalid, whichever system lost them |
 
-If an answer changes a reading, change the evaluator and this record together, before the first run.
+One case is not in the PRD. If the engine itself keeps crashing or losing requests, the gate stays "not evaluable" and never says "fail". Proposal: repeat that trace once, and treat the same problem a second time as a failed gate.
+
+If an answer changes a reading, change `bench/gate.py` and this record together, before the first engine run.
 
 ## If G1 fails
 
 1. Find out whether policy, chunk size or the backend is the cause.
-2. Allow **one** round of changes. Then repeat the full protocol in a new result set. Keep the first one.
+2. Allow **one** round of changes. Then repeat the full protocol into a new folder. Keep the first results.
 3. If it fails again, stop, or continue only as a decision-explanation tool with a rewritten goal.
 
-M2 does not start until this record says that G1 passed, or that the owner accepted the rewritten goal. An incomplete result is not a pass.
+M2 does not start until this record says that G1 passed, or that the owner accepted the rewritten goal.
 
 ## Results
 
 | Field | Value |
 | --- | --- |
-| Manifest commit | |
-| Result set | |
-| Reference Mac, OS and power mode | |
-| Engine commit and versions | |
-| Models and budgets | |
-| Pairs run per trace | |
-| Failed and aborted runs, with reasons | |
-| Evaluator output | |
+| Speed check: T, C | |
+| Gap, pause and pairs used | |
+| Commit | |
+| Reports given to the gate | |
+| Other reports, with the reason for each | |
+| Failed and interrupted runs, with reasons | |
+| Drift | |
+| Gate output | |
 
 ## Decision
 
