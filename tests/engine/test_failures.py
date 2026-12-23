@@ -163,6 +163,17 @@ async def test_a_lost_device_ends_every_request_and_stops(
         h.submit("late")
 
 
+async def test_mem_03_a_device_lost_while_a_finished_row_is_removed_releases_it() -> None:
+    h = Harness()
+    h.submit("a", output=3)
+    await h.ticks(1)
+    h.backend.faults_on["destroy"] = DeviceLost("gone")
+    await h.ticks(10)
+    assert h.failure("a").code is ErrorCode.DEVICE_UNAVAILABLE
+    assert h.engine.state is WorkerState.FAILED
+    assert h.ledger.rows == []
+
+
 async def test_a_group_that_cannot_be_cleaned_up_stops_the_engine() -> None:
     h = Harness()
     h.submit("a", output=30)

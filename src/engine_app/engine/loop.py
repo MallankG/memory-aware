@@ -723,6 +723,7 @@ class Engine:
         for request in rows:
             self._ledger.begin_release(request.reservation)
             self._ledger.finish_release(request.reservation)
+            request.reservation = None
 
     # Endings
 
@@ -797,8 +798,8 @@ class Engine:
             self._backend.close()
         except Exception as error:
             _log.error("closing the backend failed: %s", type(error).__name__)
-        for group in list(self._groups.values()):
-            self._release(group.rows)
+        # By request, because a row that was just being removed has already left its group.
+        self._release(r for r in self._requests.values() if r.reservation is not None)
         self._groups.clear()
         for request in self._requests.values():
             request.group = None
