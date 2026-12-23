@@ -71,8 +71,8 @@ ignore = ["S101"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
-mypy_path = ["src", "tests"]
+files = ["src", "tests", "bench"]
+mypy_path = ["src", "tests", "."]
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
@@ -82,7 +82,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib --strict-markers"
 testpaths = ["tests"]
-pythonpath = ["tests"]
+pythonpath = ["tests", "."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
