@@ -7,3 +7,4 @@ __pycache__/
 .hypothesis/
 .import_linter_cache/
 dist/
+bench-results/
