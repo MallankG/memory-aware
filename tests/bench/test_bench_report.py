@@ -1,7 +1,12 @@
 import getpass
 import importlib
+import json
 import os
 import platform
+import shutil
+import subprocess
+import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -11,12 +16,14 @@ from typer.testing import CliRunner
 
 import bench
 from bench.builtin import BUILTIN
-from bench.environment import condition, machine, parse_pmset
+from bench.compare import drift
+from bench.environment import code_version, condition, machine, parse_pmset
 from bench.report import comparable, dump, load, markdown, write
 from bench.runner import benchmark, order, replay, run_in_process
 from bench.targets import SetupError, Spec
 from bench.timing import VirtualClock
 from bench.trace import Trace, save
+from bench.trace import load as load_trace
 from engine_app.cli.main import build_app
 from engine_app.contracts.requests import Limits
 
@@ -115,6 +122,74 @@ def test_environment_is_readable_here() -> None:
     facts = machine()
     assert facts.memory_bytes > 0 and facts.system == platform.system()
     assert condition().power_mode
+
+
+def test_code_version_names_the_commit_and_changes(tmp_path: Path) -> None:
+    assert code_version(tmp_path) == "unknown"
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("needs git")
+
+    def run(*arguments: str) -> None:
+        options = ["user.name=x", "user.email=x@example.com", "commit.gpgsign=false"]
+        settings = [part for option in options for part in ("-c", option)]
+        subprocess.run([git, "-C", str(tmp_path), *settings, *arguments], check=True)
+
+    run("init", "-q")
+    file = tmp_path / "file"
+    file.write_text("1", encoding="utf-8")
+    run("add", "file")
+    run("commit", "-qm", "x")
+    commit = code_version(tmp_path)
+    assert len(commit) == 40
+    (tmp_path / "report.json").write_text("untracked", encoding="utf-8")
+    assert code_version(tmp_path) == commit
+    file.write_text("changed", encoding="utf-8")
+    assert code_version(tmp_path) == f"{commit}-dirty"
+
+
+def test_older_reports_without_new_fields_still_load(tmp_path: Path) -> None:
+    data = json.loads(dump(benchmark(BUILTIN["uniform"](0, 1.0), ["fifo"], FAKE, 1)))
+    del data["environment"]["code"], data["environment"]["pause_s"]
+    (tmp_path / "old.json").write_text(json.dumps(data), encoding="utf-8")
+    environment = load(tmp_path / "old.json").environment
+    assert (environment.code, environment.pause_s) == ("unknown", 0.0)
+
+
+def test_every_run_gets_the_same_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    happened: list[object] = []
+    monkeypatch.setattr(time, "sleep", happened.append)
+    report = benchmark(
+        BUILTIN["uniform"](0, 1.0), ["fifo"], FAKE, 3, progress=happened.append, pause_s=7
+    )
+    assert [h for h in happened if h == 7] == [7, 7, 7]
+    assert happened[:3] == ["pausing for 7 s", 7, "run 1 of 3: fifo"]
+    assert report.environment.pause_s == 7
+    assert "Pause before every run: 7 s" in markdown(report)
+
+
+def test_drift_compares_early_and_late_runs() -> None:
+    report = benchmark(BUILTIN["uniform"](0, 1.0), ["fifo"], FAKE, 5)
+    assert set(drift(report.runs, "fifo").values()) == {1.0}
+    slower = [
+        replace(r, requests=tuple(replace(q, ended_s=(q.ended_s or 0) * 2) for q in r.requests))
+        if r.run >= 3
+        else r
+        for r in report.runs
+    ]
+    assert drift(slower, "fifo")["output_tokens_per_s"] == pytest.approx(0.5)
+    assert "## Drift" in markdown(report)
+    assert drift(report.runs[:1], "fifo") == {}
+
+
+def test_the_speed_check_is_one_question_alone() -> None:
+    path = Path(__file__).parents[2] / "bench" / "results" / "m1" / "speed-check.json"
+    trace = load_trace(path)
+    assert trace.name not in BUILTIN
+    (question,) = trace.requests
+    assert (question.prompt_tokens, question.max_output_tokens) == (512, 64)
+    (run,) = benchmark(trace, ["fifo"], FAKE, 1).runs
+    assert run.requests[0].outcome == "finished"
 
 
 def test_pmset_output_is_understood() -> None:

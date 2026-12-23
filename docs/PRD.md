@@ -793,11 +793,11 @@ Name tests after requirements, such as `test_sch_02_interactive_reserve`.
 
 ### Gates
 
-Thresholds are proposed. Confirm the absolute time limit at the start of WP-08, before looking at results.
+Thresholds are proposed, except the absolute time limit of G1. The owner confirmed it on 2026-12-23, before any result existed. See `docs/adr/0010-g1-decision.md`.
 
 | Gate | Must pass |
 | --- | --- |
-| **G1 Proof** | On the mixed trace, p95 time to first text is at least 25% lower than the first-in-first-out control **and** at least 10% lower than unmodified MLX-LM. It is also at most 2 seconds with the default model on the reference Mac. Review completion takes at most 1.3 times as long as on unmodified MLX-LM. Uniform short jobs lose at most 5% throughput. On the padding-heavy trace, peak GPU memory is at least 15% lower than the control. No allocation failure |
+| **G1 Proof** | On the mixed trace, p95 time to first text is at least 25% lower than the first-in-first-out control **and** at least 10% lower than unmodified MLX-LM. It is also at most 5 seconds with the default model on the reference Mac. Review completion takes at most 1.3 times as long as on unmodified MLX-LM. Uniform short jobs lose at most 5% throughput. On the padding-heavy trace, peak GPU memory is at least 15% lower than the control. No allocation failure |
 | **G2 Service** | The demonstration passes on macOS. Two unmodified clients work. All M2 checks pass. Everything works offline after the download |
 | **G3 Platforms** | The demonstration and both conformance suites pass on macOS, Linux and Windows. No change to `policy` was needed for a specific OS |
 | **G4 Scale** | With 64 active rows and 1,000 waiting requests simulated, p99 decision time is at most 5 ms. A 24-hour mixed run ends with memory within 2% of its starting baseline and an empty ledger |
@@ -820,7 +820,7 @@ Thresholds are proposed. Confirm the absolute time limit at the start of WP-08, 
 
 | Open decision | Needed by | Recommendation |
 | --- | --- | --- |
-| Reference Mac model and memory size | WP-08 | At least 24 GB, so the 14B model can be tested |
+| Reference Mac model and memory size | WP-08 | Decided 2026-12-23: MacBook Air M4 with 16 GB, using the default 7B model. The 14B model is not tested |
 | Linux and Windows test machines | WP-16 | One NVIDIA GPU with 12 GB or more on each |
 | The two real clients | WP-10 | One editor extension and one chat app. Record their actual requests first |
 | MLX CUDA as a second Linux option | WP-16 | Add it only if it passes conformance and is clearly faster |

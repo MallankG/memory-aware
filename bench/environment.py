@@ -4,6 +4,7 @@ import importlib.metadata
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -67,6 +68,18 @@ def machine() -> Machine:
     )
 
 
+def code_version(root: Path = Path(__file__).parents[1]) -> str:
+    """The commit in use, ending in "-dirty" if tracked files differ from it."""
+    git = shutil.which("git")
+    if git is None or not (root / ".git").exists():
+        return UNKNOWN
+    commit = _output([git, "-C", str(root), "rev-parse", "HEAD"]).strip()
+    if not commit:
+        return UNKNOWN
+    changed = _output([git, "-C", str(root), "status", "--porcelain", "--untracked-files=no"])
+    return f"{commit}-dirty" if changed.strip() else commit
+
+
 def condition() -> Condition:
     mode = thermal = UNKNOWN
     if sys.platform == "darwin":
@@ -115,7 +128,7 @@ def _read(path: str) -> str:
 
 def _output(command: list[str]) -> str:
     try:
-        # Only the fixed commands above reach this.
+        # Only the fixed commands in this file reach this.
         done = subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)  # noqa: S603
     except (OSError, subprocess.SubprocessError):
         return ""

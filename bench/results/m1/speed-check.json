@@ -1,0 +1,20 @@
+{
+  "description": "One short question alone. Not a gate trace",
+  "events": [],
+  "format_version": 1,
+  "name": "speed-check",
+  "requests": [
+    {
+      "after": null,
+      "at_s": 0.0,
+      "client": "client",
+      "id": "question",
+      "max_output_tokens": 64,
+      "prompt_seed": 0,
+      "prompt_tokens": 512,
+      "service_class": "interactive"
+    }
+  ],
+  "resolution": null,
+  "seed": 0
+}

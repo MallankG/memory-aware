@@ -3,6 +3,7 @@
 import hashlib
 import multiprocessing
 import sys
+import time
 import traceback
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -16,7 +17,7 @@ from engine_app import discovery
 from engine_app.memory import CalibrationTable
 
 from .calibration import calibrate, sizes
-from .environment import condition, machine
+from .environment import code_version, condition, machine
 from .metrics import RunResult
 from .report import Environment, ModelFacts, Report, build
 from .target import Recorder, Target, build_prompt, moments, warm_up
@@ -161,11 +162,13 @@ def benchmark(
     spec: Spec,
     runs: int,
     progress: Callable[[str], None] = lambda message: None,
+    pause_s: float = 0.0,
     calibration: Path | None = None,
 ) -> Report:
     """A real model is calibrated first, in its own process, if a target has a budget.
 
     `calibration` is a file that keeps the table, so later runs measure only what is missing.
+    `pause_s` is a rest before every run, so that no system starts on a hotter machine.
     """
     if not targets or len(set(targets)) != len(targets) or runs < 1:
         raise SetupError("needs at least one run and one or more different targets")
@@ -192,14 +195,22 @@ def benchmark(
         progress(f"measuring arrival times on {targets[0]}")
         return moments(execute(specs[targets[0]], part, 0).requests)
 
+    code = code_version()
     trace = resolve(trace, targets[0], spec.simulated, probe)
     results, conditions = [], []
     for run, name in order(targets, runs):
+        if pause_s:
+            progress(f"pausing for {pause_s:g} s")
+            time.sleep(pause_s)
         progress(f"run {run + 1} of {runs}: {name}")
         conditions.append(condition())
         results.append(execute(specs[name], trace, run))
     environment = Environment(
-        datetime.now(UTC).isoformat(timespec="seconds"), machine(), tuple(conditions)
+        datetime.now(UTC).isoformat(timespec="seconds"),
+        machine(),
+        tuple(conditions),
+        code,
+        pause_s,
     )
     facts = ModelFacts(spec.backend, spec.alias, spec.revision)
     return build(trace, facts, results, environment, spec.calibration)
