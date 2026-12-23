@@ -12,11 +12,15 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from engine_app import discovery
+from engine_app.memory import CalibrationTable
+
+from .calibration import calibrate, sizes
 from .environment import condition, machine
 from .metrics import RunResult
 from .report import Environment, ModelFacts, Report, build
-from .target import Recorder, Target, moments
-from .targets import SetupError, Spec, create
+from .target import Recorder, Target, build_prompt, moments, warm_up
+from .targets import PRICED, TARGETS, SetupError, Spec, budgets, create, create_backend
 from .timing import BenchClock, RealClock, VirtualClock
 from .trace import Trace, resolve
 
@@ -57,15 +61,78 @@ def run_here(spec: Spec, trace: Trace, run: int) -> RunResult:
     return replay(create(spec), trace, clock, spec.target, run)
 
 
-def run_in_process(spec: Spec, trace: Trace, run: int) -> RunResult:
-    """A fresh process per run, so no cache, compiled code or memory carries over."""
+def _in_child[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """Only a child imports a model library. MLX-LM lowers the open-file limit, for example."""
     context = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(max_workers=1, mp_context=context) as pool:
+        return pool.submit(work, *args, **kwargs).result()
+
+
+def run_in_process(spec: Spec, trace: Trace, run: int) -> RunResult:
+    """A fresh process per run, so no cache, compiled code or memory carries over."""
+    try:
+        return _in_child(run_here, spec, trace, run)
+    except BrokenProcessPool:
+        records = Recorder(trace, RealClock()).records
+        return RunResult(spec.target, run, spec.simulated, records, error="process died")
+
+
+def _check(spec: Spec) -> None:
+    create(spec).close()
+
+
+def calibration_source(spec: Spec) -> str:
+    """What the measured memory depends on. A table is only valid for the same facts."""
+    m = machine()
+    libraries = ", ".join(f"{k} {m.packages[k]}" for k in ("mlx", "mlx-lm") if k in m.packages)
+    device = discovery.backends()[spec.backend].probe().reason or "default device"
+    return (
+        f"measured on {m.model}, {m.processor}, {device}; {spec.backend} backend, {libraries}; "
+        f"model revision {spec.revision}"
+    )
+
+
+def calibrate_here(spec: Spec, trace: Trace, file: Path | None = None) -> CalibrationTable:
+    """Measure what this trace needs, on top of what the file already holds."""
+    backend, model = create_backend(spec)
+    source = calibration_source(spec)
+    table = CalibrationTable(source)
+    if file is not None and file.exists():
         try:
-            return pool.submit(run_here, spec, trace, run).result()
-        except BrokenProcessPool:
-            records = Recorder(trace, RealClock()).records
-            return RunResult(spec.target, run, spec.simulated, records, error="process died")
+            table = CalibrationTable.from_json(file.read_bytes())
+        except (OSError, ValueError) as error:
+            raise SetupError("the calibration file cannot be read") from error
+        if table.source != source:
+            raise SetupError(
+                "the calibration file is for another machine, model or library version. "
+                f"It says: {table.source}. Needed: {source}. Choose a new file"
+            )
+
+    def save(table: CalibrationTable) -> None:
+        if file is not None:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            part = file.with_name(f"{file.name}.part")
+            part.write_bytes(table.to_json())
+            part.replace(file)
+
+    limits, memory = spec.limits, budgets(spec, backend)
+    try:
+        info = backend.load(model, memory)
+        prompt = build_prompt(trace.requests[0], backend.tokenizer().render)
+        warm_up(backend, prompt, limits.chunk_tokens)
+        wanted = sizes(trace, limits, info, backend.capabilities().max_rows_per_group)
+        return calibrate(
+            backend,
+            info,
+            memory,
+            wanted,
+            limits.chunk_tokens,
+            table,
+            progress=lambda message: print(message, file=sys.stderr, flush=True),
+            save=save,
+        )
+    finally:
+        backend.close()
 
 
 def order(targets: Sequence[str], runs: int) -> list[tuple[int, str]]:
@@ -94,15 +161,32 @@ def benchmark(
     spec: Spec,
     runs: int,
     progress: Callable[[str], None] = lambda message: None,
+    calibration: Path | None = None,
 ) -> Report:
+    """A real model is calibrated first, in its own process, if a target has a budget.
+
+    `calibration` is a file that keeps the table, so later runs measure only what is missing.
+    """
     if not targets or len(set(targets)) != len(targets) or runs < 1:
         raise SetupError("needs at least one run and one or more different targets")
+    if unknown := [name for name in targets if name not in TARGETS]:
+        raise SetupError(f"unknown target {unknown[0]!r}, choose from {', '.join(TARGETS)}")
+    if trace.resolution and trace.resolution.simulated and not spec.simulated:
+        raise SetupError("this trace was resolved in simulated time, use the original trace")
+    if not spec.simulated and spec.calibration is None and set(targets) & set(PRICED):
+        progress("measuring temporary memory, before any timed run")
+        try:
+            table = _in_child(calibrate_here, spec, trace, calibration)
+        except BrokenProcessPool as error:
+            raise SetupError("the process that measures memory died. Was memory full?") from error
+        spec = replace(spec, calibration=table)
     execute = run_here if spec.simulated else run_in_process
     specs = {name: replace(spec, target=name) for name in targets}
     for name in targets:
-        create(specs[name]).close()
-    if trace.resolution and trace.resolution.simulated and not spec.simulated:
-        raise SetupError("this trace was resolved in simulated time, use the original trace")
+        if spec.simulated:
+            _check(specs[name])
+        else:
+            _in_child(_check, specs[name])
 
     def probe(part: Trace) -> dict[str, float]:
         progress(f"measuring arrival times on {targets[0]}")
@@ -118,4 +202,4 @@ def benchmark(
         datetime.now(UTC).isoformat(timespec="seconds"), machine(), tuple(conditions)
     )
     facts = ModelFacts(spec.backend, spec.alias, spec.revision)
-    return build(trace, facts, results, environment)
+    return build(trace, facts, results, environment, spec.calibration)
