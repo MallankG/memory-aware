@@ -25,7 +25,8 @@ def mode(path: Path) -> int:
 
 
 @pytest.fixture(params=[0o000, 0o022, 0o777], ids=lambda mask: f"umask-{mask:03o}")
-def umask(request: pytest.FixtureRequest) -> Iterator[None]:
+def umask(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[None]:
+    # tmp_path comes first, or the temporary folder itself would get the odd mode.
     before = os.umask(request.param)
     yield
     os.umask(before)
