@@ -8,6 +8,7 @@ from engine_app.contracts.memory import Bytes, Pool, PoolCapacity, PoolFacts, Po
 from engine_app.contracts.platform import Clock, MemoryReading, Platform, PressureEvent
 from engine_app.contracts.policy import Policy, PressureInput, PressureState
 from engine_app.contracts.status import PoolStatus
+from engine_app.memory import memory_in_use
 
 READING_INTERVAL_S = 0.25
 SENSOR_STALE_S = 2.0
@@ -70,20 +71,14 @@ class MemoryWatch:
         return self.usage
 
     def release_unused(self) -> None:
-        if any(self.usage.pooled.values()):
+        if self.has_reusable:
             self._backend.release_unused()
             self.measure()
 
-    def make_room(self, projected: Bytes) -> None:
-        """Release reusable buffers if they do not fit beside a projected peak.
-
-        They are not counted as memory in use, because the library reuses them first. They
-        still have to fit in the budget.
-        """
-        if any(
-            projected.get(p.id, 0) + self.usage.pooled.get(p.id, 0) > p.budget for p in self._pools
-        ):
-            self.release_unused()
+    @property
+    def has_reusable(self) -> bool:
+        """The library holds freed buffers. They count as in use until they are released."""
+        return any(self.usage.pooled.values())
 
     def refresh(self) -> None:
         """Measure, and update the pressure state when a reading is due.
@@ -120,12 +115,12 @@ class MemoryWatch:
             {p.id: 100 * available[p.id] // p.total for p in self._system} if complete else {}
         )
         if (process := self._reading.process_bytes) is not None:
+            known = memory_in_use(self.usage)
             for pool in self._system:
-                known = self.usage.active.get(pool.id, 0) + self.usage.pooled.get(pool.id, 0)
-                self._overhead[pool.id] = max(0, process - known)
+                self._overhead[pool.id] = max(0, process - known.get(pool.id, 0))
         before = self.state.level
         self._update()
-        if self.state.level is not PressureLevel.NORMAL and any(self.usage.pooled.values()):
+        if self.state.level is not PressureLevel.NORMAL and self.has_reusable:
             self.release_unused()
             if self.state.level is PressureLevel.CRITICAL and before is not PressureLevel.CRITICAL:
                 self.relieved()
@@ -189,26 +184,32 @@ class MemoryWatch:
     # Views
 
     def _in_use(self, pool: PoolId) -> int:
-        return self.usage.active.get(pool, 0) + self._overhead.get(pool, 0)
+        """A in PRD section 7, as `memory_in_use` defines it, between two platform readings."""
+        return memory_in_use(self.usage).get(pool, 0) + self._overhead.get(pool, 0)
 
     def _within_budget(self) -> bool:
-        return all(
-            self._in_use(pool.id) + self.usage.pooled.get(pool.id, 0) <= pool.budget
-            for pool in self._pools
-        )
+        return all(self._in_use(pool.id) <= pool.budget for pool in self._pools)
 
-    def facts(self, reserved: Bytes) -> Mapping[PoolId, PoolFacts]:
-        live = {
-            pool: min(size, reserved.get(pool, 0)) for pool, size in self.usage.live_cache.items()
-        }
+    def facts(self, reserved: Bytes, *, released: bool = False) -> Mapping[PoolId, PoolFacts]:
+        """With `released`, the facts to expect after release_unused()."""
+        spare = self.usage.pooled if released else {}
+        live = self.usage.live_cache
+        # More cache than was promised means that some of it is not inside K. Then L is 0.
+        known = {pool: size if size <= reserved.get(pool, 0) else 0 for pool, size in live.items()}
         result = {
-            p.id: PoolFacts(p.budget, self._baseline[p.id], self._in_use(p.id), live.get(p.id, 0))
+            p.id: PoolFacts(
+                budget=p.budget,
+                baseline=self._baseline[p.id],
+                in_use=self._in_use(p.id) - spare.get(p.id, 0),
+                live_cache=known.get(p.id, 0),
+            )
             for p in self._pools
         }
         if (cells := self._cells) is not None:
             # The supply was allocated at load, so only cells in use count.
-            used = live.get(cells.id, 0)
-            result[cells.id] = PoolFacts(cells.budget, 0, used, used)
+            result[cells.id] = PoolFacts(
+                cells.budget, 0, live.get(cells.id, 0), known.get(cells.id, 0)
+            )
         return result
 
     def idle_facts(self) -> Mapping[PoolId, PoolFacts]:

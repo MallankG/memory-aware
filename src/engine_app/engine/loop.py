@@ -73,6 +73,8 @@ _CANCEL_CODES = {
 }
 _CANCELED = (ErrorCode.REQUEST_CANCELED, "The request was canceled.")
 
+_NEEDS_MEMORY = (ReasonCode.WAIT_MEMORY, ReasonCode.WAIT_INTERACTIVE_RESERVE)
+
 _PRESSURE_STATES = {
     PressureLevel.NORMAL: (WorkerState.READY, ""),
     PressureLevel.CONSTRAINED: (
@@ -351,19 +353,45 @@ class Engine:
         waiting = self._in_state(RequestState.QUEUED)
         if not waiting and not self._groups:
             return self._watch.wait_s
-        plan = self._policy.decide(self._snapshot(waiting), self._limits, self._memory)
+        plan = self._decide(waiting)
         if self._apply(plan):
             self._stalled_at = None
             return 0.0
         self._check_stall(plan)
         return self._watch.wait_s
 
+    def _decide(self, waiting: Iterable[Request]) -> Plan:
+        """Ask the policy. Release reusable buffers first if that lets more work run.
+
+        They count as in use, because nothing else can have them. Without this, a request
+        could wait forever for memory that only the engine can give back.
+        """
+
+        def plan(released: bool = False) -> Plan:
+            snapshot = self._snapshot(waiting, released)
+            return self._policy.decide(snapshot, self._limits, self._memory)
+
+        def gain(plan: Plan) -> tuple[int, int]:
+            return len(plan.admissions), plan.dispatch.chunk_tokens if plan.dispatch else 0
+
+        first = plan()
+        short = any(decision.reason in _NEEDS_MEMORY for decision in first.decisions)
+        slow = first.dispatch is None or first.dispatch.chunk_tokens < self._chunk
+        if not self._watch.has_reusable or not (short or (slow and self._groups)):
+            return first
+        admitted, chunk = gain(first)
+        more_admitted, larger_chunk = gain(plan(released=True))
+        if more_admitted <= admitted and larger_chunk <= chunk:
+            return first
+        self._watch.release_unused()
+        return plan()
+
     def _check_stall(self, plan: Plan) -> None:
         """Free memory when rows are ready but no step of theirs fits.
 
-        Nothing inside the engine can change that. Releasing unused buffers may, so do that
-        first. If the next reading finds the same, treat it as a failed allocation, which
-        lets the policy choose a victim.
+        Releasing reusable buffers did not help, or _decide would have done it. If the next
+        reading finds the same, treat it as a failed allocation, which lets the policy choose
+        a victim.
         """
         level = self._watch.state.level
         ready = any(not group.paused for group in self._groups.values())
@@ -371,16 +399,15 @@ class Engine:
             self._stalled_at = None
         elif self._stalled_at is None:
             self._stalled_at = self._watch.reading_at
-            self._watch.release_unused()
         elif self._watch.reading_at > self._stalled_at:
             self._stalled_at = None
             self._watch.allocation_failed()
 
-    def _snapshot(self, waiting: Iterable[Request]) -> Snapshot:
+    def _snapshot(self, waiting: Iterable[Request], released: bool) -> Snapshot:
         return Snapshot(
             now=self._clock.monotonic(),
             generation=self._generation,
-            memory=self._watch.facts(self._ledger.reserved()),
+            memory=self._watch.facts(self._ledger.reserved(), released=released),
             waiting=tuple(request.as_waiting() for request in waiting),
             groups=tuple(group.as_state() for group in self._groups.values()),
             pressure=self._watch.state,
@@ -588,7 +615,6 @@ class Engine:
         operation = _step_operation(group, dispatch.chunk_tokens)
         # Start from a fresh peak, so that this step is not blamed for earlier work.
         self._watch.measure()
-        self._make_room(operation)
         usage = self._watch.usage
         try:
             result = self._backend.step(group.id, dispatch.chunk_tokens)
@@ -609,13 +635,6 @@ class Engine:
         normal = self._watch.state.level is PressureLevel.NORMAL
         limits = self._limits
         return limits.chunk_tokens if normal else limits.constrained_chunk_tokens
-
-    def _make_room(self, operation: Operation) -> None:
-        reserved = self._ledger.reserved()
-        with suppress(UncalibratedShape):
-            temporary = self._memory.transient(operation)
-            facts = self._watch.facts(reserved)
-            self._watch.make_room(self._memory.projected_peak(facts, reserved, temporary))
 
     def _observe(self, operation: Operation, before: BackendMemory) -> None:
         """Compare the measured peak with the price, and use the corrected model from now on."""
