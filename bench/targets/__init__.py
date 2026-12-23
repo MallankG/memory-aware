@@ -8,12 +8,13 @@ from pathlib import Path
 import psutil
 
 from engine_app import discovery
-from engine_app.backends.fake.memory_model import FakeMemoryModel
 from engine_app.contracts.backend import ModelBackend, ModelInfo
-from engine_app.contracts.memory import MIB, UNIFIED, MemoryModel
+from engine_app.contracts.memory import MIB, UNIFIED
 from engine_app.contracts.requests import Limits, ModelRef
+from engine_app.memory import CalibrationTable, LayoutMemoryModel, synthetic_table
 
 from ..target import Target
+from .engine import EngineTarget
 from .fifo import FifoTarget
 from .mlx_lm import MlxLmTarget
 
@@ -37,16 +38,37 @@ class Spec:
     budget_bytes: int | None = None
     """Budget of the device pool. None picks the automatic budget of PRD section 7."""
     limits: Limits = field(default_factory=Limits)
+    calibration: CalibrationTable | None = None
+    """Measured temporary memory. A real backend needs it for every target that has a budget."""
 
     @property
     def simulated(self) -> bool:
         return self.backend == FAKE
 
 
-MEMORY_MODELS: dict[str, Callable[[ModelInfo], MemoryModel]] = {
-    # WP-07 adds the calibrated model of engine_app.memory for real backends here.
-    FAKE: lambda info: FakeMemoryModel(info.geometry),
+def _synthetic(spec: Spec, info: ModelInfo) -> LayoutMemoryModel:
+    table = synthetic_table(
+        info.geometry,
+        max_rows=spec.limits.max_active,
+        max_positions=info.context_tokens,
+        other_groups_bytes=512 * MIB,
+    )
+    return LayoutMemoryModel(info.geometry, table)
+
+
+def _measured(spec: Spec, info: ModelInfo) -> LayoutMemoryModel:
+    if spec.calibration is None:
+        raise SetupError("measure the memory of this model first")
+    return LayoutMemoryModel(info.geometry, spec.calibration)
+
+
+MEMORY_MODELS: Mapping[str, Callable[[Spec, ModelInfo], LayoutMemoryModel]] = {
+    FAKE: _synthetic,
+    "mlx": _measured,
 }
+"""Every target with a memory budget takes its prices from here, so all use the same table."""
+PRICED = ("fifo", "engine")
+"""Those targets."""
 
 
 def create_backend(spec: Spec) -> tuple[ModelBackend, ModelRef]:
@@ -77,13 +99,19 @@ def budgets(spec: Spec, backend: ModelBackend) -> dict[str, int]:
     return {UNIFIED: min(max(ram // 2, 1024 * MIB), ram * 75 // 100)}
 
 
-def _fifo(spec: Spec) -> Target:
+def _priced(spec: Spec, build: Callable[..., Target]) -> Target:
     memory = MEMORY_MODELS.get(spec.backend)
     if memory is None:
         raise SetupError(f"no memory model is connected for backend {spec.backend!r} yet")
     backend, model = create_backend(spec)
-    sizes = budgets(spec, backend)
-    return FifoTarget(backend, model, sizes, memory, spec.limits, warm_up=not spec.simulated)
+    return build(
+        backend,
+        model,
+        budgets(spec, backend),
+        lambda info: memory(spec, info),
+        spec.limits,
+        not spec.simulated,
+    )
 
 
 def _mlx_lm(spec: Spec) -> Target:
@@ -94,7 +122,11 @@ def _mlx_lm(spec: Spec) -> Target:
     return MlxLmTarget(spec.model_path, spec.limits)
 
 
-TARGETS: Mapping[str, Callable[[Spec], Target]] = {"fifo": _fifo, "mlx_lm": _mlx_lm}
+TARGETS: Mapping[str, Callable[[Spec], Target]] = {
+    "fifo": lambda spec: _priced(spec, FifoTarget),
+    "mlx_lm": _mlx_lm,
+    "engine": lambda spec: _priced(spec, EngineTarget),
+}
 
 
 def create(spec: Spec) -> Target:

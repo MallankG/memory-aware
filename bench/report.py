@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Literal
 
 from engine_app.contracts.codec import from_json, to_json
+from engine_app.memory import CalibrationTable
 
+from .calibration import describe
 from .compare import Comparison, compare
 from .environment import Condition, Machine
 from .metrics import OUTCOMES, Metrics, RunResult, measure
@@ -52,6 +54,8 @@ class Report:
     environment: Environment
     simulated_cost: StepCost | None = None
     notice: str = ""
+    calibration: CalibrationTable | None = None
+    """The measured memory table that all targets with a budget used. None if none was needed."""
     format_version: int = FORMAT_VERSION
 
     @property
@@ -60,7 +64,11 @@ class Report:
 
 
 def build(
-    trace: Trace, model: ModelFacts, runs: Sequence[RunResult], environment: Environment
+    trace: Trace,
+    model: ModelFacts,
+    runs: Sequence[RunResult],
+    environment: Environment,
+    calibration: CalibrationTable | None = None,
 ) -> Report:
     simulated = any(r.simulated for r in runs)
     targets = list(dict.fromkeys(r.target for r in runs))
@@ -76,6 +84,7 @@ def build(
         environment=environment,
         simulated_cost=StepCost() if simulated else None,
         notice=SIMULATED_NOTICE if simulated else "",
+        calibration=calibration,
     )
 
 
@@ -138,6 +147,7 @@ def markdown(report: Report) -> str:
         f"- Trace: seed {report.trace.seed}, SHA-256 `{report.trace_digest}`",
         f"- Run order: {', '.join(f'{number}:{target}' for number, target in report.run_order)}",
         f"- Created: {report.environment.created_at}",
+        *_calibration(report.calibration),
         "",
         "## Outcomes",
         "",
@@ -163,6 +173,16 @@ def markdown(report: Report) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+def _calibration(table: CalibrationTable | None) -> list[str]:
+    if table is None:
+        return []
+    digest = describe(table)["calibration_digest"]
+    return [
+        f"- Memory calibration: {len(table.points)} points, digest `{digest}`, {table.source}. "
+        "Measured before the timed runs"
+    ]
 
 
 def _metric_table(report: Report) -> list[str]:

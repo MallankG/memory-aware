@@ -36,8 +36,10 @@ from engine_app.contracts.memory import (
     UncalibratedShape,
 )
 from engine_app.contracts.requests import Limits, ModelRef
+from engine_app.memory import LayoutMemoryModel
 
-from ..target import Recorder, Schedule, Setting, build_prompt, digest_prompts
+from ..calibration import describe
+from ..target import Recorder, Schedule, Setting, build_prompt, digest_prompts, warm_up
 from ..timing import BenchClock, charged
 from ..trace import Trace, TraceEvent, TraceRequest
 
@@ -77,13 +79,7 @@ class FifoTarget:
         self._prompts = {r.id: build_prompt(r, self._tokenizer.render) for r in trace.requests}
         self._digest = digest_prompts(self._prompts)
         if self._warm_up:
-            backend.create_group(0)
-            backend.add_row(0, RowSpec("warm-up", next(iter(self._prompts.values()))[:64], 4))
-            while backend.step(0, self._limits.chunk_tokens).rows:
-                pass
-            backend.destroy_group(0)
-            backend.synchronize()
-            backend.release_unused()
+            warm_up(backend, next(iter(self._prompts.values())), self._limits.chunk_tokens)
         self._baseline = backend.measure().active
 
     @property
@@ -92,11 +88,14 @@ class FifoTarget:
 
     def settings(self) -> Mapping[str, Setting]:
         budgets = {f"budget_bytes.{pool}": size for pool, size in sorted(self._budgets.items())}
+        memory = self._memory
+        prices = describe(memory.calibration) if isinstance(memory, LayoutMemoryModel) else {}
         return {
             "max_active": self._max_rows,
             "chunk_tokens": self._limits.chunk_tokens,
             "queue_requests": self._limits.queue_requests,
             **budgets,
+            **prices,
         }
 
     def run(self, clock: BenchClock, recorder: Recorder) -> None:
