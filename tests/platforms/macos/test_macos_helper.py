@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import aclosing
 from itertools import pairwise
 from pathlib import Path
@@ -65,8 +65,20 @@ def events_of(helper: Path) -> AsyncGenerator[PressureEvent]:
     return helper_events(helper, SystemClock())
 
 
+@pytest.fixture(autouse=True)
+def others() -> Iterator[None]:
+    """Other tests can leave a child behind, such as Python's multiprocessing tracker."""
+    _others.update(psutil.Process().children())
+    yield
+    _others.clear()
+
+
+_others: set[psutil.Process] = set()
+
+
 def children() -> list[psutil.Process]:
-    return psutil.Process().children()
+    """Children that the current test started."""
+    return [child for child in psutil.Process().children() if child not in _others]
 
 
 def only_child() -> psutil.Process:
