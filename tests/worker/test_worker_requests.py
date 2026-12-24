@@ -79,7 +79,7 @@ class Running:
 
     def __init__(self, root: Path) -> None:
         self.backend = GatedBackend()
-        self.left: list[int] = []
+        self._reader_left = threading.Event()
         source, to_host = os.pipe()
         from_host, self._sink = os.pipe()
         self._pipes = [source, from_host]
@@ -104,7 +104,8 @@ class Running:
         os.close(self._sink)  # As the end of the process would.
 
     def _leave(self, code: int) -> Never:
-        self.left.append(code)
+        self._leaving = threading.current_thread()
+        self._reader_left.set()
         raise SystemExit  # Ends the calling thread, not the test.
 
     def wait(self) -> int:
@@ -120,6 +121,8 @@ class Running:
             self.wait()
         self.peer.finish()
         os.close(self._to_host)
+        assert self._reader_left.wait(PATIENCE_S)
+        self._leaving.join(PATIENCE_S)
 
 
 @pytest.fixture
