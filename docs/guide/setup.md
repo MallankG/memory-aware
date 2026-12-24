@@ -128,7 +128,13 @@ alias = "coder-1.5b"
 weight = 1
 ```
 
-Every model gets the memory it needs at least. `weight` divides the rest. `engine serve ALIAS` serves only that model.
+Every model gets the memory it needs at least. `weight` divides the rest.
+
+```bash
+uv run engine serve
+```
+
+This serves every model in the list. `uv run engine serve ALIAS` serves only that one.
 
 ## Linux and Windows
 

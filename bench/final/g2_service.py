@@ -19,8 +19,8 @@ PARTS = tuple(
     f"tests/{name}"
     for name in ("worker", "gateway", "config", "catalog", "cli", "ui", "platforms/common")
 )
-SERVICE = ("tests/e2e", "--ignore=tests/e2e/test_memory.py")
-"""The memory part runs the other file."""
+SERVICE = ("tests/e2e", "--ignore=tests/e2e/test_memory.py", "--ignore=tests/e2e/platforms")
+"""The memory part and gate G3 run the others."""
 QUICK = ("tests/e2e/test_demonstration.py", "-k", "demonstration_4")
 NEEDED = (
     "test_demonstration_1_2_3_and_6",
