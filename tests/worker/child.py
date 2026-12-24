@@ -9,21 +9,23 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Literal, Never
 
 from engine_app import discovery
-from engine_app.backends.fake.backend import FakeBackend
+from engine_app.backends.fake.backend import FakeBackend, FakeConfig
+from engine_app.backends.fake.tokenizer import FakeTokenizer
 from engine_app.contracts.backend import Availability, BackendPlugin, ModelInfo, StepResult
 from engine_app.contracts.enums import PressureLevel, WorkerState
 from engine_app.contracts.errors import BackendError, DeviceLost
 from engine_app.contracts.memory import Bytes
 from engine_app.contracts.messages import Hello, State, encode
 from engine_app.contracts.platform import PressureEvent
-from engine_app.contracts.requests import ModelRef
+from engine_app.contracts.requests import ChatMessage, ModelRef
 from engine_app.platforms.common.system_clock import SystemClock
 from engine_app.platforms.fake.platform import FakePlatform
-from engine_app.worker.__main__ import create_platform, serve
+from engine_app.worker.__main__ import find_platform, serve
 
 
 class Noisy(FakeBackend):
@@ -42,6 +44,36 @@ class LosesDevice(FakeBackend):
         if self.steps > 50:
             raise DeviceLost("gone")
         return super().step(group, chunk_tokens)
+
+
+class LosesDeviceUnderLoad(LosesDevice):
+    """Keeps the device until the worker has read four requests.
+
+    The worker cannot answer a request that is still in the pipe. The gateway does that.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.read = threading.Semaphore(0)
+
+    def tokenizer(self) -> FakeTokenizer:
+        return CountingTokenizer(self.read)
+
+    def step(self, group: int, chunk_tokens: int) -> StepResult:
+        if self.steps > 50:
+            for _ in range(4):
+                self.read.acquire()
+        return super().step(group, chunk_tokens)
+
+
+class CountingTokenizer(FakeTokenizer):
+    def __init__(self, count: threading.Semaphore) -> None:
+        self._count = count
+
+    def render(self, messages: Sequence[ChatMessage]) -> list[int]:
+        if messages[0].content != "Hello":  # The prompt that warms up the model.
+            self._count.release()
+        return super().render(messages)
 
 
 class Stuck(FakeBackend):
@@ -86,10 +118,12 @@ class Sensor(FakePlatform):
 BACKENDS: dict[str, Callable[[], FakeBackend]] = {
     "noisy": Noisy,
     "loses-device": LosesDevice,
+    "loses-device-under-load": LosesDeviceUnderLoad,
     "stuck": Stuck,
     "broken": Broken,
     "crashing": Crashing,
     "slow-to-load": SlowToLoad,
+    "gpu": partial(FakeBackend, FakeConfig(layout="cells", pool="gpu:0")),
 }
 
 
@@ -104,13 +138,13 @@ def main(arguments: Sequence[str]) -> int:
     if name == "other-version":
         other_version()
     if name == "sensor":
-        return serve(lambda: Sensor(Path("unused"), SystemClock()))
+        return serve(lambda: partial(Sensor, Path("unused"), SystemClock()))
     if name == "real":
         # Every rule for a real backend applies, because it is not called "fake".
         plugin = BackendPlugin("real", lambda: Availability(True), FakeBackend)
-        return serve(lambda: create_platform("fake"), {"real": plugin})
+        return serve(lambda: find_platform("fake"), {"real": plugin})
     plugin = BackendPlugin("fake", lambda: Availability(True), BACKENDS[name])
-    return serve(lambda: create_platform("fake"), {**discovery.backends(), "fake": plugin})
+    return serve(lambda: find_platform("fake"), {**discovery.backends(), "fake": plugin})
 
 
 if __name__ == "__main__":
