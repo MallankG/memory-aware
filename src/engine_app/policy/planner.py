@@ -27,6 +27,8 @@ from .pricing import MOST_ROWS, Idle, Row, keep, prices_for, quick
 _I, _N, _B = ServiceClass.INTERACTIVE, ServiceClass.NORMAL, ServiceClass.BACKGROUND
 CYCLE = (_I, _N, _I, _B, _I, _N, _I)
 _age = attrgetter("arrival", "id")
+MOST_REFUSALS = 12
+"""Three class orders that keep coming back, each before and after buffers are released, twice."""
 
 
 def decide(snapshot: Snapshot, limits: Limits, memory: MemoryModel) -> Plan:
@@ -108,6 +110,13 @@ class _Line:
         }
         self.decisions: dict[RequestId, Decision] = {}
         """The last ones. A request that is told the same again gets the same object."""
+        self.refusals: dict[_Question, tuple[Decision, ...]] = {}
+        """Plans that started nothing. They hold until the work or the memory changes."""
+
+
+type _Question = tuple[Ledger, tuple[ServiceClass, ...], bool]
+"""Everything besides the waiting requests that decides what they are told. Ledgers never change
+and are equal only to themselves."""
 
 
 class _Last(threading.local):
@@ -154,8 +163,15 @@ class _Queue:
         self.decisions: list[Decision] = []
 
     def run(self, allowed: int) -> None:
-        self._go_through([item for c in self._classes for item in self._line.by_class[c]], allowed)
-        self._line.decisions = {d.request_id: d for d in self.decisions}
+        line = self._line
+        question = self.ledger, tuple(self._classes), allowed > 0
+        if (known := line.refusals.get(question)) is not None:
+            self.decisions.extend(known)
+            return
+        self._go_through([item for c in self._classes for item in line.by_class[c]], allowed)
+        line.decisions = {d.request_id: d for d in self.decisions}
+        if not self.admissions:
+            keep(line.refusals, question, tuple(self.decisions), MOST_REFUSALS)
 
     def _go_through(self, pending: list[_Item], allowed: int) -> None:
         while pending:
@@ -204,7 +220,11 @@ class _Queue:
                 return True
             # As _decide, but written out, because this is the most frequent work of all.
             said = last.get(request.id)
-            if said is None or said.reason is not answer.reason or said.projected != answer.peak:
+            if (
+                said is None
+                or said.reason is not answer.reason
+                or (said.projected is not answer.peak and said.projected != answer.peak)
+            ):
                 said = Decision(request.id, answer.reason, answer.peak)
             decisions.append(said)
         return False

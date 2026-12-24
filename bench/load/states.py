@@ -7,12 +7,13 @@ platform and the clock are simulated, and they answer at once.
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from random import Random
+from typing import Literal
 
 import engine_app.policy
 from engine_app.backends.fake.backend import FAKE_MODEL, FakeBackend, FakeConfig
-from engine_app.contracts.backend import ModelInfo, RowSpec
+from engine_app.contracts.backend import ModelInfo, RowSpec, StepResult
 from engine_app.contracts.enums import PressureLevel, ReasonCode, RequestState, ServiceClass
-from engine_app.contracts.memory import KIB, MIB, UNIFIED, CacheGeometry, RowShape
+from engine_app.contracts.memory import KIB, MIB, UNIFIED, Operation, RowShape
 from engine_app.contracts.messages import ToGateway
 from engine_app.contracts.policy import Policy, PressureState
 from engine_app.contracts.requests import Limits
@@ -51,12 +52,27 @@ class Clock:
 
 
 class Backend(FakeBackend):
-    """Can start with rows that are already half done."""
+    """Can start with rows that are already half done.
+
+    A step copies the cache of its own group. The plain simulated model copies that of all groups,
+    which no table of measured prices would cover.
+    """
+
+    _most_copied = 0
 
     def resume(self, group: int, row: RowSpec, consumed: int, produced: int) -> None:
         self.add_row(group, row)
         held = self._groups[group][-1]
         held.consumed, held.produced = consumed, produced
+
+    def step(self, group: int, chunk_tokens: int) -> StepResult:
+        rows = self._groups[group]
+        held = max((row.positions for row in rows), default=0) + chunk_tokens
+        self._most_copied = len(rows) * held * self.config.bytes_per_token
+        return super().step(group, chunk_tokens)
+
+    def _note_peak(self, value: int) -> None:
+        super()._note_peak(min(value, self._active() + self._most_copied))
 
     def keep_buffers(self, size: int) -> None:
         self._pooled = size
@@ -107,19 +123,19 @@ def some_shape(random: Random, service_class: ServiceClass) -> RowShape:
 
 def prices(info: ModelInfo, limits: Limits) -> CalibrationTable:
     """As many points, at the same sizes, as a measured table for these limits has."""
-    geometry: CacheGeometry = info.geometry
     points = [
         CalibrationPoint(
             kind,
             size.most_rows,
             limits.chunk_tokens,
             size.positions,
-            peak=40 * MIB + size.most_rows * size.positions * geometry.bytes_per_token // 8,
+            peak=40 * MIB
+            + size.most_rows * size.positions * info.geometry.bytes_per_token * 9 // 8,
         )
         for size in service_sizes(limits, info, limits.max_active)
         for kind in OPERATION_KINDS
     ]
-    return CalibrationTable("made up for the load test", tuple(points))
+    return CalibrationTable("made up for the load measurement", tuple(points))
 
 
 def loaded_engine(
@@ -141,11 +157,11 @@ def loaded_engine(
         queue_prompt_tokens=1 << 40,
         queue_timeout_s=dict.fromkeys(ServiceClass, 1e6),
     )
-    layout = random.choice(("dense", "dense", "dense", "cells"))
+    layout: Literal["dense", "cells"] = "cells" if random.random() < 0.25 else "dense"
     home = random.choice((UNIFIED, UNIFIED, "gpu:0"))
     positions = sum(shape.positions for _, rows in groups for shape in rows)
     config = FakeConfig(
-        layout=layout,  # type: ignore[arg-type]
+        layout=layout,
         pool=home,
         pool_total=1 << 40,
         context_tokens=CONTEXT,
@@ -156,8 +172,9 @@ def loaded_engine(
         reply=lambda row: (97,) * row.max_output_tokens,
     )
     clock, backend, sent = Clock(), Backend(config), list[ToGateway]()
-    platform = FakePlatform(clock=clock, total=1 << 40, pressure_source="estimated",
-                            separate_gpu=home != UNIFIED)
+    platform = FakePlatform(
+        clock=clock, total=1 << 40, pressure_source="estimated", separate_gpu=home != UNIFIED
+    )
     pools = [p.id for p in (*platform.pools(), *backend.device_pools())]
 
     def memory(info: ModelInfo) -> tuple[LearningModel, Ledger]:
@@ -178,8 +195,9 @@ def loaded_engine(
     engine.load(FAKE_MODEL)
     result = Loaded(engine, backend, platform, clock, random, sent, waiting)
     _start(result, groups)
+    is_protecting = random.random() < 0.5
     for _ in range(waiting):
-        _wait(result)
+        _wait(result, is_protecting)
     engine._cycle_position = random.randrange(7)
     if layout == "dense" and random.random() < 0.7:  # llama.cpp keeps no buffers for reuse.
         backend.keep_buffers(random.randrange(1, 2048) * MIB)
@@ -231,10 +249,11 @@ def _start(to: Loaded, groups: Sequence[tuple[ServiceClass, list[RowShape]]]) ->
     engine._next_group_id = len(groups) + 1
 
 
-def _wait(to: Loaded) -> None:
+def _wait(to: Loaded, is_protecting: bool) -> None:
     request = _request(to, None, None)
     # Most were never passed by a younger one. Some are close to protection, or past it.
-    request.bypasses = to.random.choices((0, 3, 7, 8), (90, 6, 3, 1))[0]
+    passed = to.random.choices((0, 3, 7, 8), (90, 6, 3, 1))[0]
+    request.bypasses = passed if is_protecting else min(passed, 3)
     if to.random.random() < 0.002:
         request.expires_at = to.clock.now - 1
 
@@ -262,18 +281,14 @@ def _fill(to: Loaded, home: str, random: Random) -> None:
     temporary = max(
         size
         for group in engine._groups.values()
-        for size in engine._memory.transient(_decode(group)).values()
+        for size in engine._memory.transient(
+            Operation("decode", group.shape, group.shape, engine._limits.chunk_tokens)
+        ).values()
     )
     needed = engine._watch.idle_facts()[home].baseline + reserved + temporary
     # The margin is a tenth of the budget.
     budget = max(needed * 10 // 9, needed + safety_margin(0))
     engine._watch.set_budgets({home: round(budget * random.uniform(0.98, 1.12))})
-
-
-def _decode(group: _Group):  # type: ignore[no-untyped-def]
-    from engine_app.contracts.memory import Operation
-
-    return Operation("decode", group.shape, group.shape, 256)
 
 
 def _pressure(random: Random) -> PressureState:
@@ -282,4 +297,4 @@ def _pressure(random: Random) -> PressureState:
     )[0]
     if level is not PressureLevel.NORMAL:
         return PressureState(level, "closed")
-    return PressureState(level, random.choices(("open", "one"), (19, 1))[0])  # type: ignore[arg-type]
+    return PressureState(level, "one" if random.random() < 0.05 else "open")
