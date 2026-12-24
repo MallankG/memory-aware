@@ -1,6 +1,10 @@
+import json
+from pathlib import Path
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from pydantic import ValidationError
 
 from engine_app.contracts import messages as m
 from engine_app.contracts.codec import from_json, to_json
@@ -10,6 +14,7 @@ from engine_app.contracts.enums import (
     ReasonCode,
     RequestState,
     ServiceClass,
+    WorkerState,
 )
 from engine_app.contracts.errors import HTTP_STATUS, ApiError, ErrorCode, ProtocolError
 from engine_app.contracts.memory import MIB, UNIFIED, PoolFacts, RowShape
@@ -20,7 +25,8 @@ from engine_app.contracts.policy import (
     Snapshot,
     WaitingRequest,
 )
-from engine_app.contracts.requests import ChatMessage, Limits
+from engine_app.contracts.requests import ChatMessage, Limits, ModelRef
+from engine_app.contracts.status import PoolStatus, StatusReport, WorkerStatus
 
 MARKER = "SECRET-PROMPT"
 
@@ -131,3 +137,40 @@ def test_text_stays_out_of_reprs_and_errors() -> None:
 def test_reason_codes_are_stable() -> None:
     assert len(ReasonCode) == 21
     assert all(code.name.lower() == code.value for code in ReasonCode)
+
+
+def report() -> StatusReport:
+    return StatusReport(
+        state=WorkerState.READY,
+        state_reason="",
+        model="large, small",
+        generation=1,
+        pressure=PressureLevel.NORMAL,
+        pressure_source="native",
+        pools=(PoolStatus(UNIFIED, "unified", 100, 50, 10, 20, 5, 60, projected_peak=30),),
+        workers=(
+            WorkerStatus("large", WorkerState.READY, share={UNIFIED: 40}),
+            WorkerStatus("small", WorkerState.LOADING, "Loading."),
+        ),
+    )
+
+
+def test_several_workers_survive_json() -> None:
+    assert from_json(StatusReport, to_json(report())) == report()
+
+
+def test_a_report_without_the_newer_fields_is_still_read() -> None:
+    old = json.loads(to_json(report()))
+    del old["workers"], old["pools"][0]["projected_peak"]
+    found = from_json(StatusReport, json.dumps(old).encode())
+    assert found.workers == ()
+    assert found.pools[0].projected_peak is None
+
+
+def test_the_wait_for_a_victim_is_limited() -> None:
+    model = ModelRef("small", "fake", Path("small"), "r1")
+    assert m.Load(model=model).victim_order == 0
+    assert m.Load(model=model, victim_order=4).victim_order == 4
+    for wrong in (-1, 5):
+        with pytest.raises(ValidationError):
+            m.Load(model=model, victim_order=wrong)
