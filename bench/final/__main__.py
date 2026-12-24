@@ -38,7 +38,8 @@ COVERS = {
     "memory": "Real memory use of the service",
     "pressure": "Pressure, overload and recovery",
     "g3_platforms": "Gate G3: three operating systems",
-    "g4_load": "Gate G4: load, and the 24-hour run",
+    "g4_load": "Gate G4, first half: decision times under load",
+    "g4_endurance": "Gate G4, second half: the 24-hour run",
 }
 """In this order. Speed comes early, and the 24-hour run at the end."""
 ALWAYS_ASKED = {"g2_service"}
