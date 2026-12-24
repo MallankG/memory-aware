@@ -28,6 +28,7 @@ from engine_app.gateway.app.service import Service, StartFailed
 from engine_app.gateway.app.supervisor import WorkerFailed
 from engine_app.gateway.auth.authenticator import KeyAuthenticator
 from engine_app.gateway.auth.store import KeyStore, KeyStoreError
+from engine_app.gateway.diagnostics.export import provide_settings
 from engine_app.gateway.operator.registry import Registry
 from engine_app.gateway.routing.workers import SharedModels
 from engine_app.memory import safety_margin
@@ -231,8 +232,7 @@ def serve(options: ServeOptions) -> None:
             profiles=profiles,
             command=WORKER_COMMAND,
         )
-        # Parts that need the settings are connected to service.app here, before it runs.
-
+        provide_settings(service.app, settings)
         asyncio.run(service.run())
     except (KeyStoreError, StartFailed, WorkerFailed) as error:
         raise SetupProblem(str(error)) from None
