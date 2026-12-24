@@ -4,8 +4,10 @@ The engine, policy, memory model and ledger are those of the product. Only the m
 platform and the clock are simulated, and they answer at once.
 """
 
-from collections.abc import Sequence
+import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 from random import Random
 from typing import Literal
 
@@ -15,7 +17,7 @@ from engine_app.contracts.backend import ModelInfo, RowSpec, StepResult
 from engine_app.contracts.enums import PressureLevel, ReasonCode, RequestState, ServiceClass
 from engine_app.contracts.memory import KIB, MIB, UNIFIED, Operation, RowShape
 from engine_app.contracts.messages import ToGateway
-from engine_app.contracts.policy import Policy, PressureState
+from engine_app.contracts.policy import Plan, Policy, PressureState
 from engine_app.contracts.requests import Limits
 from engine_app.engine import Engine, EngineRequest, LearningModel, Ledger
 from engine_app.engine.calibration import service_sizes
@@ -34,6 +36,8 @@ from engine_app.platforms.fake.platform import FakePlatform
 ACTIVE = 64
 WAITING = 1000
 CONTEXT = 32_768
+GIVE_UP = 0.2
+"""Share of the steps in which a waiting request is canceled."""
 _I, _N, _B = ServiceClass.INTERACTIVE, ServiceClass.NORMAL, ServiceClass.BACKGROUND
 _LONG = {_I: 512, _N: 2_000, _B: 8_000}
 """Typical prompt of each class. Most are shorter, a few are many times longer."""
@@ -78,11 +82,29 @@ class Backend(FakeBackend):
         self._pooled = size
 
 
+class MeasuredEngine(Engine):
+    """Notes how long each decision takes, with everything the engine does to reach it.
+
+    That is finding the waiting requests, describing the work to the policy and up to three
+    plans, but not the model step that follows.
+    """
+
+    def _decide(self, waiting: Iterable[Request]) -> Plan:
+        started = time.perf_counter()
+        plan = super()._decide(self._in_state(RequestState.QUEUED))
+        self.decision_s.append(time.perf_counter() - started)
+        return plan
+
+    @cached_property
+    def decision_s(self) -> list[float]:
+        return []
+
+
 @dataclass
 class Loaded:
     """An engine full of work, and the parts a test needs to drive it."""
 
-    engine: Engine
+    engine: MeasuredEngine
     backend: Backend
     platform: FakePlatform
     clock: Clock
@@ -105,14 +127,26 @@ class Loaded:
         )
 
     def tick(self) -> None:
-        """One decision and one step, then as many arrivals as requests left the queue."""
+        """One decision and one step, then as many arrivals as requests left the queue.
+
+        Now and then a client gives up, so that the queue also changes when no request starts.
+        """
         self.sent.clear()
+        if self.random.random() < GIVE_UP:
+            self.engine.cancel(self.random.choice(self._waiting()).id)
         self.engine.tick()
         assert not self.engine.closed, "the engine stopped"
         self.clock.now += 0.05
-        waiting = len(self.engine._in_state(RequestState.QUEUED))
-        for _ in range(self.waiting_goal - waiting):
+        for _ in range(self.waiting_goal - len(self._waiting())):
             self.engine.submit(self.arrive())
+
+    def counts(self) -> tuple[int, int]:
+        """Running and waiting requests."""
+        waiting = len(self._waiting())
+        return len(self.engine._requests) - waiting, waiting
+
+    def _waiting(self) -> list[Request]:
+        return self.engine._in_state(RequestState.QUEUED)
 
 
 def some_shape(random: Random, service_class: ServiceClass) -> RowShape:
@@ -182,7 +216,7 @@ def loaded_engine(
         model = LayoutMemoryModel(info.geometry, prices(info, limits), device)
         return model, ReservationLedger(model)
 
-    engine = Engine(
+    engine = MeasuredEngine(
         backend=backend,
         platform=platform,
         clock=clock,
