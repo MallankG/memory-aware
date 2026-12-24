@@ -19,7 +19,11 @@ from engine_app.gateway.auth.store import KeyStore
 def keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> KeyAuthenticator:
     """The keys as a running gateway sees them."""
     root = tmp_path / "root"
-    plugin = PlatformPlugin("test", lambda: Availability(True), lambda: PrivatePlatform(root))
+
+    def create(*, separate_gpu: bool = False) -> PrivatePlatform:
+        return PrivatePlatform(root)
+
+    plugin = PlatformPlugin("test", lambda: Availability(True), create)
     monkeypatch.setattr(discovery, "platforms", lambda: {"test": plugin})
     return KeyAuthenticator(KeyStore(PrivatePlatform(root)))
 
