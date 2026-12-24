@@ -1,7 +1,10 @@
 """Builds one plan. See PRD section 8."""
 
-from collections.abc import Sequence
+from bisect import bisect_left, insort
+from collections.abc import Iterable, Sequence
+from operator import attrgetter
 
+from engine_app.contracts.backend import GroupId
 from engine_app.contracts.enums import PressureLevel, ReasonCode, ServiceClass
 from engine_app.contracts.memory import GroupShape, MemoryModel, RowShape
 from engine_app.contracts.policy import (
@@ -17,15 +20,18 @@ from engine_app.contracts.policy import (
 from engine_app.contracts.requests import Limits, RequestId
 
 from .ledger import Ledger, Option, Refusal
+from .pricing import Idle, Row, prices_for, quick
 
 _I, _N, _B = ServiceClass.INTERACTIVE, ServiceClass.NORMAL, ServiceClass.BACKGROUND
 CYCLE = (_I, _N, _I, _B, _I, _N, _I)
+_age = attrgetter("arrival", "id")
 
 
 def decide(snapshot: Snapshot, limits: Limits, memory: MemoryModel) -> Plan:
     by_age = sorted(snapshot.waiting, key=_age)
-    expired = [w for w in by_age if w.expires_at <= snapshot.now]
-    live = [w for w in by_age if w.expires_at > snapshot.now]
+    now = snapshot.now
+    expired = [w for w in by_age if w.expires_at <= now]
+    live = [w for w in by_age if w.expires_at > now] if expired else by_age
     decisions = [Decision(w.id, ReasonCode.EXPIRED) for w in expired]
     expired_ids = tuple(w.id for w in expired)
     position = snapshot.cycle_position % len(CYCLE)
@@ -44,11 +50,9 @@ def decide(snapshot: Snapshot, limits: Limits, memory: MemoryModel) -> Plan:
 
     small = min(limits.chunk_tokens, limits.constrained_chunk_tokens)
     chunks = (small,) if level is PressureLevel.CONSTRAINED else (limits.chunk_tokens, small)
-    ledger = Ledger(
-        snapshot.groups, snapshot.next_group_id, snapshot.memory, limits, memory, chunks[0]
-    )
-    order = _class_order(position)
-    queue = _Queue(sorted(live, key=lambda w: (order[w.service_class], _age(w))), ledger, limits)
+    prices = prices_for(memory, limits, chunks[0])
+    ledger = Ledger(snapshot.groups, snapshot.next_group_id, snapshot.memory, prices)
+    queue = _Queue(live, _class_order(position), ledger, prices.idle(snapshot.memory), limits)
     queue.run(_allowed_admissions(snapshot))
     dispatch, position = _choose_dispatch(ledger, position, chunks)
     return Plan(
@@ -56,20 +60,15 @@ def decide(snapshot: Snapshot, limits: Limits, memory: MemoryModel) -> Plan:
         admissions=tuple(queue.admissions),
         dispatch=dispatch,
         decisions=(*decisions, *queue.decisions),
-        # A request that was passed but also started in this plan has nothing left to count.
-        bypassed=tuple(i for i in queue.bypassed if i in queue.waiting),
+        bypassed=queue.bypassed(),
         cycle_position=position,
     )
 
 
-def _age(request: WaitingRequest) -> tuple[int, RequestId]:
-    return request.arrival, request.id
-
-
-def _class_order(position: int) -> dict[ServiceClass, int]:
-    """Classes ranked by their first turn from this position."""
+def _class_order(position: int) -> list[ServiceClass]:
+    """Classes in the order of their first turn from this position."""
     turns = CYCLE[position:] + CYCLE[:position]
-    return {service_class: turns.index(service_class) for service_class in ServiceClass}
+    return sorted(ServiceClass, key=turns.index)
 
 
 def _allowed_admissions(snapshot: Snapshot) -> int:
@@ -84,96 +83,149 @@ def _allowed_admissions(snapshot: Snapshot) -> int:
 class _Queue:
     """Considers waiting requests one at a time and records what happened to each."""
 
-    def __init__(self, ordered: list[WaitingRequest], ledger: Ledger, limits: Limits) -> None:
-        self._pending = {w.id: w for w in ordered}
+    def __init__(
+        self,
+        by_age: list[WaitingRequest],
+        classes: Sequence[ServiceClass],
+        ledger: Ledger,
+        idle: Idle,
+        limits: Limits,
+    ) -> None:
+        self._by_age = by_age
+        self._classes = classes
         self._ledger = ledger
-        self._idle = ledger.when_idle()
+        self._idle = idle
         self._limits = limits
-        self._bypasses = {w.id: w.bypasses for w in ordered}
-        self._servable: dict[tuple[bool, RowShape], bool] = {}
-        self.waiting = {w.id: w for w in ordered}
+        self._started: dict[RequestId, WaitingRequest] = {}
+        self._started_ages: list[tuple[int, RequestId]] = []
         self.admissions: list[Admission] = []
         self.decisions: list[Decision] = []
-        self.bypassed: list[RequestId] = []
 
     def run(self, allowed: int) -> None:
-        protected = self._find_protected()
-        while self._pending:
+        pending = {w.id: w for c in self._classes for w in self._by_age if w.service_class is c}
+        while pending:
             if len(self.admissions) >= allowed:
                 self.decisions += [
-                    Decision(w.id, ReasonCode.WAIT_PRESSURE) for w in self._pending.values()
+                    Decision(w.id, ReasonCode.WAIT_PRESSURE) for w in pending.values()
                 ]
                 return
-            request = self._next(protected)
-            del self._pending[request.id]
-            outcome = self._consider(request, protected)
-            if isinstance(outcome, Refusal):
-                self.decisions.append(Decision(request.id, outcome.reason, outcome.peak))
-            else:
-                self._admit(request, outcome)
-                protected = self._find_protected()
+            # Who is protected, and every answer, stay the same until a request starts.
+            protected = self._find_protected()
+            answers = _Answers(self._ledger, self._idle, protected)
+            started = False
+            while pending and not started:
+                if self._ledger.groups and (protected is None or protected.id not in pending):
+                    rest = iter(pending.values())
+                    started = self._consider(rest, answers)
+                    pending = {w.id: w for w in rest}
+                else:
+                    request = self._next(pending, protected)
+                    del pending[request.id]
+                    started = self._consider((request,), answers)
 
-    def _next(self, protected: WaitingRequest | None) -> WaitingRequest:
-        if protected is not None and protected.id in self._pending:
+    def _next(
+        self, pending: dict[RequestId, WaitingRequest], protected: WaitingRequest | None
+    ) -> WaitingRequest:
+        if protected is not None and protected.id in pending:
             return protected
-        first = next(iter(self._pending.values()))
-        if self._ledger.groups or first.service_class is _I:
+        first = next(iter(pending.values()))
+        if first.service_class is _I:
             return first
         # On an idle engine, work that would use the reserve lets interactive work go first.
-        interactive = next((w for w in self._pending.values() if w.service_class is _I), None)
-        if interactive is None or self._ledger.is_servable(first.service_class, first.shape):
+        interactive = next((w for w in pending.values() if w.service_class is _I), None)
+        if interactive is None or self._ledger.is_servable(self._row(first)):
             return first
         return interactive
 
-    def _consider(
-        self, request: WaitingRequest, protected: WaitingRequest | None
-    ) -> Option | Refusal:
-        interactive = request.service_class is _I
-        if self._ledger.groups and not interactive and not self._is_servable(request):
-            alone = self._idle.price(request.service_class, request.shape)
-            if alone is not None and alone.fits:
-                return Refusal(ReasonCode.WAIT_EXCLUSIVE, alone.peak)
-
-        confined = False
-        if protected is not None and _age(request) > _age(protected):
-            # Interactive work has its own reserve, except from an older interactive request.
-            if not interactive or protected.service_class is _I:
-                return Refusal(ReasonCode.WAIT_PROTECTED_REQUEST)
-            confined = True
-        return self._ledger.place(request.service_class, request.shape, confined)
+    def _consider(self, requests: Iterable[WaitingRequest], answers: "_Answers") -> bool:
+        """Take requests until one starts. Return whether one did."""
+        row_of, answer_to, decisions = self._idle.row, answers.to, self.decisions
+        for request in requests:
+            answer = answer_to(request, row_of(request.service_class, request.shape))
+            if isinstance(answer, Option):
+                self._admit(request, answer)
+                return True
+            decisions.append(Decision(request.id, answer.reason, answer.peak))
+        return False
 
     def _admit(self, request: WaitingRequest, option: Option) -> None:
-        self._ledger.commit(option)
-        del self.waiting[request.id]
-        self.admissions.append(Admission(request.id, option.group.id, option.is_new))
-        reason = ReasonCode.ADMITTED_NEW_GROUP if option.is_new else ReasonCode.ADMITTED_JOIN
+        is_new = option.target is None
+        group_id = self._ledger.commit(option, request.service_class, request.shape)
+        self._started[request.id] = request
+        insort(self._started_ages, _age(request))
+        self.admissions.append(Admission(request.id, group_id, is_new))
+        reason = ReasonCode.ADMITTED_NEW_GROUP if is_new else ReasonCode.ADMITTED_JOIN
         self.decisions.append(Decision(request.id, reason, option.peak))
-        for older in sorted(self.waiting.values(), key=_age):
-            if _age(older) < _age(request):
-                self._bypasses[older.id] += 1
-                self.bypassed.append(older.id)
 
     def _find_protected(self) -> WaitingRequest | None:
         """The oldest request skipped too often, if it can ever start beside the reserve."""
-        skipped = (
-            w
-            for w in self.waiting.values()
-            if self._bypasses[w.id] >= self._limits.protect_after_bypasses
-        )
-        return next((w for w in sorted(skipped, key=_age) if self._is_servable(w)), None)
+        ages, limit = self._started_ages, self._limits.protect_after_bypasses
+        most = len(ages)
+        for w in [w for w in self._by_age if w.bypasses + most >= limit]:
+            younger = most - bisect_left(ages, _age(w))
+            if (
+                w.bypasses + younger >= limit
+                and w.id not in self._started
+                and self._row(w).servable
+            ):
+                return w
+        return None
 
-    def _is_servable(self, request: WaitingRequest) -> bool:
-        key = (request.service_class is _I, request.shape)
-        if key not in self._servable:
-            self._servable[key] = self._idle.is_servable(request.service_class, request.shape)
-        return self._servable[key]
+    def _row(self, request: WaitingRequest) -> Row:
+        return self._idle.row(request.service_class, request.shape)
+
+    def bypassed(self) -> tuple[RequestId, ...]:
+        """For each admission, the older requests that still wait. A request that was passed but
+        also started in this plan has nothing left to count."""
+        if not self._started:
+            return ()
+        left = [w for w in self._by_age if w.id not in self._started]
+        ids, ages = [w.id for w in left], [_age(w) for w in left]
+        result: list[RequestId] = []
+        for request in self._started.values():
+            result += ids[: bisect_left(ages, _age(request))]
+        return tuple(result)
+
+
+class _Answers:
+    """What requests are told while no other one starts. Equal ones get the same answer."""
+
+    def __init__(self, ledger: Ledger, idle: Idle, protected: WaitingRequest | None) -> None:
+        self._ledger = ledger
+        self._protected = protected
+        self._limit = _age(protected) if protected else None
+        self._found: dict[tuple[bool, Row], Option | Refusal] = {}
+
+    def to(self, request: WaitingRequest, row: Row) -> Option | Refusal:
+        younger = self._limit is not None and (request.arrival, request.id) > self._limit
+        key = younger, row
+        answer = self._found.get(key)
+        if answer is None:
+            answer = self._found[key] = self._find(row, younger)
+        return answer
+
+    def _find(self, row: Row, younger: bool) -> Option | Refusal:
+        if (
+            self._ledger.groups
+            and not row.interactive
+            and not row.servable
+            and row.alone is not None
+        ):
+            return Refusal(ReasonCode.WAIT_EXCLUSIVE, row.alone)
+        # Interactive work has its own reserve, except from an older interactive request.
+        if younger and (
+            not row.interactive
+            or (self._protected is not None and self._protected.service_class is _I)
+        ):
+            return Refusal(ReasonCode.WAIT_PROTECTED_REQUEST)
+        return self._ledger.place(row, confined=younger)
 
 
 def _choose_dispatch(
     ledger: Ledger, position: int, chunks: Sequence[int]
 ) -> tuple[Dispatch | None, int]:
     """The next group and the cycle position after its turn."""
-    ready = [g for g in ledger.groups.values() if g.shape.rows and not g.paused]
+    ready = [g for g in ledger.groups.values() if g.shapes and not g.paused]
     ready.sort(key=lambda g: (g.last_dispatch, g.id))
     for offset in range(len(CYCLE)):
         turn = (position + offset) % len(CYCLE)
@@ -192,9 +244,21 @@ def _choose_victim(groups: Sequence[GroupState], memory: MemoryModel) -> Request
         return None
     lowest = min(group.service_class.rank for group, _ in active)
 
+    fast = quick(memory)
+    found: dict[tuple[GroupId, RowShape], int] = {}
+
+    def recovered(group: GroupState, row: ActiveRow) -> int:
+        if fast is None:
+            return _recovered(group, row, memory)
+        # Taking away either of two rows with the same price frees the same.
+        key = group.id, fast.same_price(row.shape)
+        if key not in found:
+            found[key] = _recovered(group, row, memory)
+        return found[key]
+
     def preference(item: tuple[GroupState, ActiveRow]) -> tuple[int, int, RequestId]:
         group, row = item
-        return _recovered(group, row, memory), row.admitted, row.id
+        return recovered(group, row), row.admitted, row.id
 
     candidates = [(g, r) for g, r in active if g.service_class.rank == lowest]
     return max(candidates, key=preference)[1].id
