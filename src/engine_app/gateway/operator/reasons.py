@@ -59,7 +59,7 @@ EXPLANATIONS: dict[ReasonCode, str] = {
         "Stopped because the client read the reply too slowly. "
         "Read the stream without long pauses, then try again."
     ),
-    _R.CANCELED_SHUTDOWN: "Stopped because the service is shutting down. Try again after it starts.",
+    _R.CANCELED_SHUTDOWN: "Stopped because the service is shutting down. Try again later.",
     _R.FAILED_DEVICE: (
         "Failed because the GPU or its memory reported an error. "
         "Try again. If it keeps failing, lower the memory budget or restart the service."

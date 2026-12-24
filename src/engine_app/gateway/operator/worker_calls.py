@@ -15,6 +15,7 @@ ANSWER_WAIT_S = 0.5
 GIVE_UP_S = 15.0
 """A step can take seconds. After this time a status call counts as lost."""
 RETRY_S = 0.1
+MAX_RETRY_S = 5.0
 
 _log = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ _STATE_TEXT = {
 _WITHOUT_MODEL = {WorkerState.STARTING, WorkerState.LOADING, WorkerState.FAILED}
 
 
-async def _done_within(clock: Clock, seconds: float, task: asyncio.Task[None]) -> bool:
+async def _done_within[T](clock: Clock, seconds: float, task: asyncio.Task[T]) -> bool:
     """Wait for a task without canceling it when time runs out."""
     timer = asyncio.create_task(clock.sleep(seconds))
     try:
@@ -118,6 +119,7 @@ class Canceler:
     ) -> None:
         reason = ReasonCode.CANCELED_OPERATOR if caller.is_operator else ReasonCode.CANCELED_CLIENT
         address = record.id if caller.is_operator else record.public_id
+        pause = RETRY_S
         while True:
             # The worker ignores a cancel for a request it has not received yet. Only an event
             # for the request proves that it has.
@@ -126,8 +128,10 @@ class Canceler:
             tried.set()
             if sent and known:
                 return
+            if not sent:
+                pause = min(2 * pause, MAX_RETRY_S)
             while True:
-                await context.clock.sleep(RETRY_S)
+                await context.clock.sleep(pause)
                 try:
                     current = context.registry.find(caller, address)
                 except ApiError:
@@ -140,13 +144,16 @@ class Canceler:
 
     @staticmethod
     async def _send(context: GatewayContext, request_id: str, reason: ReasonCode) -> bool:
-        async def send() -> None:
-            await context.worker.cancel(request_id, reason)
+        async def send() -> bool:
+            try:
+                await context.worker.cancel(request_id, reason)
+            except Exception as error:
+                _log.warning("a cancellation was not sent: %s", type(error).__name__)
+                return False
+            return True
 
         task = asyncio.create_task(send())
-        if not await _done_within(context.clock, ANSWER_WAIT_S, task):
-            task.cancel()
-            return False
-        if (error := task.exception()) is not None:
-            _log.warning("a cancellation was not sent: %s", type(error).__name__)
-        return error is None
+        if await _done_within(context.clock, ANSWER_WAIT_S, task):
+            return task.result()
+        task.cancel()
+        return False
