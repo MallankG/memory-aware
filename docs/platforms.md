@@ -58,7 +58,7 @@ uv sync --extra llamacpp --reinstall-package llama-cpp-python --no-cache
 
 ### All systems
 
-uv does not notice a change of `CMAKE_ARGS`, so the last two options are needed after every change. A plain `uv run` removes the extras again. Use `uv run --no-sync`:
+uv does not notice a change of `CMAKE_ARGS`, so the last two options are needed after every change. `--no-sync` keeps uv from touching the installed build:
 
 ```bash
 uv run --no-sync engine doctor               # names the GPU problem, if there is one
