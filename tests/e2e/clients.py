@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -10,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-from openai import OpenAI
+from openai import DefaultHttpxClient, OpenAI
 
 type Json = dict[str, Any]
 
@@ -78,7 +79,6 @@ class Stream(threading.Thread):
         self._changed = threading.Condition()
         self._failure: Exception | None = None
         self._client = httpx.Client(trust_env=False, timeout=httpx.Timeout(10, read=None))
-        self._closing = False
         self.start()
 
     def run(self) -> None:
@@ -91,8 +91,6 @@ class Stream(threading.Thread):
                     with self._changed:
                         self.result.line(line)
                         self._changed.notify_all()
-                    if self._closing:
-                        return
         except (httpx.HTTPError, AssertionError, ValueError, KeyError) as error:
             self._failure = error
         finally:
@@ -122,17 +120,28 @@ class Stream(threading.Thread):
             raise AssertionError(f"the stream broke, got {self.result}") from self._failure
         return self.result
 
-    def disconnect(self) -> None:
-        """Hang up at the next event, as a closed editor window does."""
-        self._closing = True
-        self.join(30)
-        assert not self.is_alive()
-
     def _wait(self, condition: Any, what: str, timeout_s: float) -> Transcript:
         with self._changed:
             self._changed.wait_for(lambda: condition() or self.result.ended_at, timeout_s)
             assert condition(), f"no {what} within {timeout_s:g} s, got {self.result}"
         return self.result
+
+
+def raw_request(port: int, key: str, body: Json, id: str) -> socket.socket:
+    """Send a request and read nothing. Closing the socket is a client that hangs up."""
+    data = json.dumps({**body, "stream": True}).encode()
+    head = (
+        "POST /v1/chat/completions HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\nX-Request-ID: {id}\r\n"
+        f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n"
+    )
+    client = socket.socket()
+    # Small, so that a server notices soon that nobody reads.
+    client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
+    client.settimeout(30)
+    client.connect(("127.0.0.1", port))
+    client.sendall(head.encode() + data)
+    return client
 
 
 def openai_client(url: str, key: str) -> OpenAI:
@@ -141,7 +150,7 @@ def openai_client(url: str, key: str) -> OpenAI:
         base_url=f"{url}/v1",
         api_key=key,
         max_retries=0,
-        http_client=httpx.Client(trust_env=False, timeout=120),
+        http_client=DefaultHttpxClient(trust_env=False, timeout=120),
     )
 
 

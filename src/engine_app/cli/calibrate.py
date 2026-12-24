@@ -24,7 +24,9 @@ def register(app: typer.Typer) -> None:
             str | None, typer.Option(help="Memory budget: auto or whole MiB.")
         ] = None,
         config: Annotated[Path | None, typer.Option(help="Settings file to use.")] = None,
-        backend: Annotated[str | None, typer.Option(hidden=True)] = None,
+        backend: Annotated[
+            str | None, typer.Option(help="mlx or llamacpp. Default: what this computer uses.")
+        ] = None,
     ) -> None:
         """Measure how much temporary memory a model needs. Needed once, before serving it.
 

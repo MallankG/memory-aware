@@ -22,23 +22,23 @@ class HarnessError(AssertionError):
 
 
 class Child:
-    """One program and everything it starts. Output goes to a file, so no pipe can fill up."""
+    """One program and everything it starts. Output goes to files, so no pipe can fill up."""
 
     def __init__(
         self, command: Sequence[str | Path], log: Path, env: Mapping[str, str] | None = None
     ) -> None:
-        self._log = log
+        self._logs = log.with_suffix(".out"), log.with_suffix(".err")
         self._mark = uuid.uuid4().hex
         # A group of its own, so that a stop signal never reaches the test run.
         group = (
             subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0  # type: ignore[attr-defined, unused-ignore]
         )
-        with log.open("wb") as output:
+        with self._logs[0].open("wb") as out, self._logs[1].open("wb") as err:
             self._process = subprocess.Popen(
                 [str(part) for part in command],
                 stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
+                stdout=out,
+                stderr=err,
                 env={**(os.environ if env is None else env), MARK: self._mark},
                 start_new_session=True,
                 creationflags=group,
@@ -48,8 +48,13 @@ class Child:
     def exit_code(self) -> int | None:
         return self._process.poll()
 
+    def printed(self) -> str:
+        """Standard output only."""
+        return self._logs[0].read_text(encoding="utf-8", errors="replace")
+
     def output(self) -> str:
-        return self._log.read_text(encoding="utf-8", errors="replace")
+        """Everything the program and its children wrote."""
+        return self.printed() + self._logs[1].read_text(encoding="utf-8", errors="replace")
 
     def members(self) -> list[psutil.Process]:
         """Every running process that belongs to this child, also orphans in other groups."""

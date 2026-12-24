@@ -59,18 +59,28 @@ def platform() -> Platform:
     raise SetupProblem("No platform adapter supports this system yet. Run: engine doctor")
 
 
+def installed_model(alias: str, backend: str | None) -> ModelRef:
+    """WP-12: ModelCatalog(paths.models).resolve(alias, backend or default_backend())."""
+    raise NotWired("The model catalog is not part of this build yet.")
+
+
+def worker_command() -> Sequence[str] | None:
+    """How to start the worker process. None for the default of WP-09. Tests replace it."""
+    return None
+
+
 def model_setup(options: ServeOptions) -> ModelSetup:
-    """WP-11 for settings and budgets, WP-12 for the installed model."""
-    raise NotWired("The model catalog and settings are not part of this build yet.")
+    """WP-11: load_settings and budget_bytes. Then installed_model."""
+    raise NotWired("Settings are not part of this build yet.")
 
 
 def table_store(model: ModelRef) -> TableStore:
-    """WP-09: where measurements are kept under AppPaths.data."""
+    """WP-09: CalibrationStore(platform()) with read and write for this model."""
     raise NotWired("Saved measurements are not part of this build yet.")
 
 
 def serve(options: ServeOptions) -> int:
-    """WP-09 to WP-14: run the service until it is stopped, and return the exit code."""
+    """WP-09: Service(...).run(), and the exit code."""
     raise NotWired("The service is not part of this build yet.")
 
 
@@ -82,7 +92,7 @@ def configured_port() -> int | None:
 def doctor_checks() -> Sequence[tuple[str, Callable[[], object]]]:
     """More checks as (name, function). A function returns a doctor.Result.
 
-    WP-11: the settings are valid, the key file is private, an operator key exists.
-    WP-12: at least one verified model is installed. WP-09: it has current measurements.
+    WP-11: settings are valid, the key file is private, an operator key exists.
+    WP-12: ModelCatalog.installed() is not empty. WP-09: each of them has measurements.
     """
     return ()

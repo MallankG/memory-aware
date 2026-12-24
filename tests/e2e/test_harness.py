@@ -8,9 +8,10 @@ from pathlib import Path
 import httpx
 import pytest
 from e2e import stand_in
-from e2e.clients import Stream, curl, openai_client, transcript
+from e2e.clients import Stream, curl, openai_client, raw_request, transcript
 from e2e.processes import Child, HarnessError
-from e2e.service import SERVICE_EXISTS, free_port, settings_text, words
+from e2e.service import SERVICE_EXISTS, Installation, fake_only, free_port, settings_text, words
+from openai.types.chat import ChatCompletionMessageParam
 
 from engine_app.cli import wiring
 from engine_app.gateway.fake import DEFAULT_KEYS
@@ -63,9 +64,9 @@ def test_a_server_stops_cleanly_and_leaves_nothing(served: tuple[Child, str], ho
 def test_api_01_the_openai_client_works(served: tuple[Child, str]) -> None:
     _, url = served
     client = openai_client(url, KEY)
-    messages = [{"role": "user", "content": "hello"}]
-    whole = client.chat.completions.create(model=stand_in.ALIAS, messages=messages)  # type: ignore[call-overload]
-    parts = client.chat.completions.create(model=stand_in.ALIAS, messages=messages, stream=True)  # type: ignore[call-overload]
+    messages: list[ChatCompletionMessageParam] = [{"role": "user", "content": "hello"}]
+    whole = client.chat.completions.create(model=stand_in.ALIAS, messages=messages)
+    parts = client.chat.completions.create(model=stand_in.ALIAS, messages=messages, stream=True)
     text = "".join(p.choices[0].delta.content or "" for p in parts if p.choices)
     assert text == whole.choices[0].message.content == "Hello, world."
     assert [m.id for m in client.models.list()] == [stand_in.ALIAS]
@@ -155,6 +156,26 @@ def test_settings_follow_the_format_of_the_prd() -> None:
     assert tomllib.loads(settings_text(settings)) == settings
 
 
+@fake_only
+def test_commands_run_on_the_simulated_machine(tmp_path: Path) -> None:
+    """The one command that needs nothing from the other packages."""
+    installation = Installation(tmp_path)
+    _, child = installation.attempt("doctor")
+    for name in ("System", "Port", "Memory", "Memory pressure", "Private files"):
+        assert f"ok       {name}: " in child.printed(), child.output()
+    installation.set_pressure("critical")
+    _, child = installation.attempt("doctor")
+    assert "Memory pressure: the system reports critical memory pressure" in child.printed()
+
+
+def test_a_raw_request_can_hang_up(served: tuple[Child, str]) -> None:
+    child, url = served
+    with raw_request(int(url.rpartition(":")[2]), KEY, body("hello"), "raw-1") as client:
+        assert client.recv(12) == b"HTTP/1.1 200"
+    assert child.exit_code is None
+
+
+@fake_only
 def test_prompts_have_about_the_size_that_was_asked_for() -> None:
-    assert 0.7 * 8192 < len(words(8192)) < 1.1 * 8192
+    assert 0.9 * 8192 < len(words(8192)) < 1.1 * 8192
     assert words(512, 1) != words(512, 2)

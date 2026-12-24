@@ -41,7 +41,9 @@ def register(app: typer.Typer) -> None:
             str | None, typer.Option(help="Memory budget: auto or whole MiB.")
         ] = None,
         config: Annotated[Path | None, typer.Option(help="Settings file to use.")] = None,
-        backend: Annotated[str | None, typer.Option(hidden=True)] = None,
+        backend: Annotated[
+            str | None, typer.Option(help="mlx or llamacpp. Default: what this computer uses.")
+        ] = None,
     ) -> None:
         """Run the service in the foreground. Stop it with Ctrl-C."""
         options = wiring.ServeOptions(alias, port, budget, config, backend)
