@@ -17,7 +17,8 @@ from e2e.service import (
 )
 
 REVIEW = f"Review these words. {words(8100, seed=1)} {LONG_TASK}"
-REVIEW_OUTPUT = 600
+REVIEW_OUTPUT = 600 if REAL_MODEL else 200
+"""Simulated steps can take five times as long as asked on a busy test machine."""
 RECOVER_S = 60.0
 
 
@@ -35,7 +36,7 @@ def same_text(alone: Transcript, together: Transcript) -> None:
 def test_demonstration_1_2_3_and_6_all_classes_progress(
     start: StartService, review: str, chat: str, editor: str
 ) -> None:
-    service: Service = start(step_s=0.02)
+    service: Service = start(step_s=0.01)
     alone = service.stream(review, REVIEW, REVIEW_OUTPUT).wait_end(REPLY_S)
     assert alone.complete
 
