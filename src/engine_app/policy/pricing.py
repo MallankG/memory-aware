@@ -8,10 +8,11 @@ remembered has a fixed number of entries, and nothing here changes a decision.
 """
 
 import threading
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
-from operator import add
+from math import prod
+from operator import add, le, mul
 from typing import TYPE_CHECKING, Protocol, cast
 
 from engine_app.contracts.enums import ServiceClass
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
 type Facts = Mapping[PoolId, PoolFacts]
 type Sizes = tuple[int, ...]
 """Bytes for each pool, in the order of `Prices.pools`. Much faster to add than mappings."""
-type PeakOf = Callable[[Sizes, Sizes], Iterable[int]]
+type PeakOf = Callable[[Sizes, Sizes], Sequence[int]]
 """Projected peak of each pool for reserved cache and temporary memory, with fixed facts."""
 
 MOST_MODELS = 4
@@ -107,18 +108,11 @@ def idle(facts: Facts) -> Facts:
 class Peak:
     """Projected peak of one plan."""
 
-    __slots__ = ("bytes", "fits", "tightness")
+    __slots__ = ("bytes", "fits")
 
-    def __init__(self, sizes: Sizes, pricer: "Pricer", measured: bool) -> None:
-        budgets = pricer.budgets
-        self.bytes: Bytes = dict(zip(pricer.pools, sizes, strict=True))
-        self.fits = measured and all(map(int.__le__, sizes, budgets))
-        """A pool that is needed but was not measured never fits."""
-        self.tightness = sorted(map(int.__mul__, sizes, pricer.shares), reverse=True)
-        """Used share of each budget, fullest pool first. Compares plans over several pools.
-
-        The shares have one common denominator, the product of all budgets, so whole numbers do.
-        """
+    def __init__(self, bytes: Bytes, fits: bool) -> None:
+        self.bytes = bytes
+        self.fits = fits
 
 
 class Pricer:
@@ -128,10 +122,8 @@ class Pricer:
         self.pools = tuple(facts)
         self.budgets = tuple(fact.budget for fact in facts.values())
         self.peak_of = peak_of
-        whole = 1
-        for budget in self.budgets:
-            whole *= max(1, budget)
-        self.shares = tuple(whole // max(1, budget) for budget in self.budgets)
+        whole = prod(max(1, budget) for budget in self.budgets)
+        self._shares = tuple(whole // max(1, budget) for budget in self.budgets)
         self._peaks: dict[tuple[Sizes, Sizes], Peak] = {}
         self.ledgers: tuple[Ledger, ...] = ()
         """The last ones with these prices, without any change by a plan."""
@@ -140,11 +132,12 @@ class Pricer:
         key = reserved, transient
         found = self._peaks.get(key)
         if found is None:
-            sizes = tuple(self.peak_of(reserved, transient))
-            found = Peak(sizes, self, measured=not reserved[-1])
+            sizes = self.peak_of(reserved, transient)
+            # A pool that is needed but was not measured never fits.
+            fits = not reserved[-1] and all(map(le, sizes, self.budgets))
+            found = Peak(dict(zip(self.pools, sizes, strict=True)), fits)
             keep(self._peaks, key, found, MOST_PEAKS)
         return found
-
 
     def is_comfortable(self, peak: Peak, percent: int) -> bool:
         return all(
@@ -152,11 +145,18 @@ class Pricer:
             for size, budget in zip(peak.bytes.values(), self.budgets, strict=True)
         )
 
+    def tightness(self, peak: Peak) -> list[int]:
+        """Used share of each budget, fullest pool first. Compares plans over several pools.
+
+        The shares have one common denominator, the product of all budgets, so whole numbers do.
+        """
+        return sorted(map(mul, peak.bytes.values(), self._shares), reverse=True)
+
 
 def _plain_peaks(memory: MemoryModel, facts: Facts) -> PeakOf:
     pools = tuple(facts)
 
-    def peak(reserved: Sizes, transient: Sizes) -> Iterable[int]:
+    def peak(reserved: Sizes, transient: Sizes) -> Sequence[int]:
         found = memory.projected_peak(
             facts,
             dict(zip(pools, reserved, strict=False)),

@@ -2,7 +2,6 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from fractions import Fraction
 from operator import add, attrgetter
 
 from engine_app.contracts.backend import GroupId
@@ -42,7 +41,6 @@ class Option:
     reserved: Sizes
     lifetime: Sizes
     """Of the group after the admission."""
-    padding: Fraction
     peak: Peak
 
 
@@ -70,7 +68,8 @@ class _Places:
 
     refusal: ReasonCode | None
     """No request of this class can start at all."""
-    joinable: tuple[tuple[Group, _Beside], ...] = ()
+    targets: tuple[tuple[Group | None, _Beside], ...] = ()
+    """Groups to join, and None for a new one, each with all other groups."""
     group_refusal: ReasonCode | None = None
 
 
@@ -127,18 +126,12 @@ class Ledger:
 
     # Pricing
 
-    def _price(self, row: Row, target: Group | None, beside: _Beside) -> Option | None:
-        """Price a join, or a new group if there is no target. None if it is not calibrated."""
-        layout = target.layout if target else self._prices.new_group
-        cost = layout.cost(row)
-        if cost is None:
-            return None
-        reserved, lifetime = cost
+    def _peak(self, beside: _Beside, reserved: Sizes, lifetime: Sizes) -> Peak:
+        """With a group that costs this much beside the others."""
         # Covers every group, so an admission can never leave another group unable to run.
-        peak = self._pricer.peak(
+        return self._pricer.peak(
             tuple(map(add, beside.both, reserved)), tuple(map(max, beside.lifetime, lifetime))
         )
-        return Option(target, reserved, lifetime, layout.padding(row)[0], peak)
 
     def _keeps_reserve(self, row: Row, option: Option, beside: _Beside) -> bool:
         """A reference interactive request would still fit. Always true for interactive work."""
@@ -173,11 +166,11 @@ class Ledger:
 
     def is_servable(self, row: Row) -> bool:
         """On this ledger, the request fits in a new group without using the reserve."""
-        beside = self._everything
-        option = self._price(row, None, beside)
-        return (
-            option is not None and option.peak.fits and self._keeps_reserve(row, option, beside)
-        )
+        cost = self._prices.new_group.cost(row)
+        if cost is None:
+            return False
+        option = Option(None, *cost, self._peak(self._everything, *cost))
+        return option.peak.fits and self._keeps_reserve(row, option, self._everything)
 
     # Placement
 
@@ -189,47 +182,57 @@ class Ledger:
         if places.refusal is not None:
             return Refusal(places.refusal, NOTHING)
 
-        compact = [place for place in places.joinable if place[0].layout.padding(row)[1]]
-        targets: list[tuple[Group | None, _Beside]] = [*compact]
-        if places.group_refusal is None:
-            targets.append((None, self._everything))
-        priced = [
-            (option, beside)
-            for target, beside in targets
-            if (option := self._price(row, target, beside)) is not None
-        ]
-        fitting = [item for item in priced if item[0].peak.fits]
+        peaks: list[Peak] = []
+        fitting: list[tuple[Option, _Beside]] = []
+        is_possible = False
+        for target, beside in places.targets:
+            layout = target.layout if target else self._prices.new_group
+            if target and not layout.padding(row)[1]:
+                continue
+            is_possible = True
+            cost = layout.cost(row)
+            if cost is not None:
+                peak = self._peak(beside, *cost)
+                peaks.append(peak)
+                if peak.fits:
+                    fitting.append((Option(target, *cost, peak), beside))
         # Work that needs the whole engine may use the reserve, but only on an idle engine.
         feasible = [i for i in fitting if not self.groups or self._keeps_reserve(row, *i)]
         allowed = [o for o, b in feasible if not confined or self._within_reserve(row, o, b)]
         if allowed:
-            return self._best(allowed)
+            return self._best(row, allowed)
 
         if feasible:
             reason = ReasonCode.WAIT_PROTECTED_REQUEST
         elif fitting:
             reason = ReasonCode.WAIT_INTERACTIVE_RESERVE
-        elif targets:
+        elif is_possible:
             reason = ReasonCode.WAIT_MEMORY
-        elif places.joinable:
+        elif places.targets:
             reason = ReasonCode.WAIT_PADDING
         else:
             assert places.group_refusal is not None
             reason = places.group_refusal
-        if not priced:
+        if not peaks:
             return Refusal(reason, NOTHING)
-        return Refusal(reason, min((o.peak for o, _ in priced), key=_tightness).bytes)
+        lowest = peaks[0]
+        if any(peak is not lowest for peak in peaks):
+            lowest = min(peaks, key=self._pricer.tightness)
+        return Refusal(reason, lowest.bytes)
 
     def _find_places(self, service_class: ServiceClass) -> _Places:
         refusal = self._row_refusal(service_class)
         if refusal is not None:
             return _Places(refusal)
-        joinable = [
-            g for g in self.groups.values() if g.service_class is service_class and not g.paused
+        targets: list[tuple[Group | None, _Beside]] = [
+            (group, self._without(group))
+            for group in self.groups.values()
+            if group.service_class is service_class and not group.paused
         ]
-        return _Places(
-            None, tuple((g, self._without(g)) for g in joinable), self._group_refusal(service_class)
-        )
+        refusal = self._group_refusal(service_class)
+        if refusal is None:
+            targets.append((None, self._everything))
+        return _Places(None, tuple(targets), refusal)
 
     def _row_refusal(self, service_class: ServiceClass) -> ReasonCode | None:
         limits = self._limits
@@ -260,24 +263,17 @@ class Ledger:
             return ReasonCode.WAIT_INTERACTIVE_RESERVE
         return None
 
-    def _best(self, options: list[Option]) -> Option:
+    def _best(self, row: Row, options: list[Option]) -> Option:
         percent = self._limits.comfort_percent
         comfortable = [
-            (o.padding, o.target.id, o)
+            (o.target.layout.padding(row)[0], o.target.id, o)
             for o in options
             if o.target is not None and self._pricer.is_comfortable(o.peak, percent)
         ]
         if comfortable:
             return min(comfortable, key=lambda item: item[:2])[2]
-        # On equal terms the lowest group ID wins, and a new group has the highest.
-        return min(
-            options,
-            key=lambda o: (o.peak.tightness, o.target is None, o.target.id if o.target else 0),
-        )
-
-
-def _tightness(peak: Peak) -> list[int]:
-    return peak.tightness
+        # Options are in the order of group IDs, a new group last, and the first of equals wins.
+        return min(options, key=lambda o: self._pricer.tightness(o.peak))
 
 
 def ledger_for(states: Iterable[GroupState], facts: Facts, prices: Prices) -> Ledger:
