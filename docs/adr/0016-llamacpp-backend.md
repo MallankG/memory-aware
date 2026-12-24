@@ -1,6 +1,6 @@
 # 0016 llama.cpp backend
 
-Status: accepted for the backend. The change to CI is a proposal.
+Status: accepted.
 
 Everything here was read in the source of llama-cpp-python 0.3.38, or run on a Linux CPU with a tiny random model. No GPU has run this code, and nothing here is about speed.
 
@@ -59,24 +59,9 @@ NVML gives the total, the use by all programs and the use by this process. The l
 
 The differences are explained: rows sit in other cells and other batch shapes, so sums are rounded in another order. With a real model, two almost equal candidates can therefore swap, and a reply can differ from there on. That is not a mixing of rows. It has to be checked with a real model in the final test.
 
-## Proposed change to CI
+## CI
 
-Without this, the tests of this backend are skipped in CI.
-
-```diff
-     runs-on: ${{ matrix.os }}
--    timeout-minutes: 20
-+    timeout-minutes: 45
-     env:
-       UV_LOCKED: "1"
-+      # llama.cpp is compiled here and cached. The next machine can have another processor.
-+      CMAKE_ARGS: -DGGML_NATIVE=OFF
-     steps:
-       - uses: actions/checkout@v5
-       - uses: astral-sh/setup-uv@v7
--      - run: uv sync --extra mlx
-+      - run: uv sync --extra mlx --extra llamacpp
-```
+CI installs the `llamacpp` extra, so the tests of this backend run on all three systems. The library is compiled there with `-DGGML_NATIVE=OFF`.
 
 | Topic | Finding |
 | --- | --- |
