@@ -41,6 +41,12 @@ class Load(_Message):
     budgets: dict[str, int] | None = None
     """Bytes per pool, or None for automatic."""
     limits: Limits = Limits()
+    victim_order: int = Field(default=0, ge=0, le=4)
+    """Half seconds to wait at critical pressure before the first victim.
+
+    Workers that share memory get different numbers, so that one event does not cancel work
+    in all of them. docs/adr/0026 says when the wait ends early.
+    """
 
 
 class Submit(_Message):
