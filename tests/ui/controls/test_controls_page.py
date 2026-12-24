@@ -114,13 +114,37 @@ async def _answer[T](ask: Callable[[Callable[[T], None]], None]) -> T:
 
 @pytest.fixture
 def node_modules() -> str:
-    """The folder of global Node.js packages."""
+    """The Node.js modules folder containing Playwright."""
     npm = shutil.which("npm")
-    if npm is None or shutil.which("playwright") is None:
+    node = shutil.which("node")
+    if npm is None or node is None or shutil.which("playwright") is None:
         pytest.skip("Node.js with Playwright is not installed")
-    return subprocess.run(
+    root = subprocess.run(
         [npm, "root", "-g"], capture_output=True, text=True, check=True
     ).stdout.strip()
+    resolved = subprocess.run(
+        [
+            node,
+            "-e",
+            """
+const path = require("node:path");
+let resolved;
+try {
+  resolved = require.resolve("playwright");
+} catch {
+  const test = require.resolve("@playwright/test");
+  resolved = require.resolve("playwright", { paths: [path.dirname(test)] });
+}
+process.stdout.write(path.dirname(path.dirname(resolved)));
+""",
+        ],
+        env={**os.environ, "NODE_PATH": root},
+        capture_output=True,
+        text=True,
+    )
+    if resolved.returncode != 0:
+        pytest.skip("The Playwright Node.js module is not installed")
+    return resolved.stdout.strip()
 
 
 @pytest.fixture
