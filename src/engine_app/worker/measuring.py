@@ -132,7 +132,7 @@ def measure_in_child(
     finished = False
     try:
         while True:
-            message = _receive(receiver)
+            message = _receive(receiver.recv)
             match message:
                 case str():
                     progress(message)
@@ -153,9 +153,9 @@ def measure_in_child(
         child.join()
 
 
-def _receive(receiver: Connection) -> object:
+def _receive(receive: Callable[[], object]) -> object:
     try:
-        return receiver.recv()
+        return receive()
     except (EOFError, OSError):
         raise MeasuringFailed(
             "The process that measures memory died. Memory may have run out. Finished sizes are "
