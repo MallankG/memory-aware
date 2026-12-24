@@ -5,9 +5,9 @@ import httpx
 import pytest
 
 from engine_app.contracts.enums import ReasonCode, RequestState, ServiceClass
-from engine_app.contracts.errors import ApiError
+from engine_app.contracts.errors import ApiError, ErrorCode
 from engine_app.contracts.gateway import GatewayContext
-from engine_app.contracts.messages import Submit
+from engine_app.contracts.messages import Failed, Submit
 from engine_app.contracts.requests import ChatMessage, ModelRef
 from engine_app.gateway.deps import Caller, Operator
 from engine_app.gateway.factory import create_app
@@ -15,6 +15,7 @@ from engine_app.gateway.fake import (
     DEFAULT_KEYS,
     OPERATOR_KEY,
     FakeAuthenticator,
+    FakeRegistry,
     FakeWorkerClient,
     fake_context,
 )
@@ -113,3 +114,15 @@ def test_a_client_is_active_until_its_last_key_is_gone() -> None:
     assert keys.is_active("editor")
     del keys.keys["two"]
     assert not keys.is_active("editor")
+
+
+def test_a_new_class_is_noted_until_the_request_ends() -> None:
+    registry = FakeRegistry(FakeClock())
+    request = registry.open(DEFAULT_KEYS["chat-key"], None, "coder")
+    changed = registry.set_class(request.id, ServiceClass.INTERACTIVE)
+    assert changed.service_class is ServiceClass.INTERACTIVE
+    registry.record(
+        request.id, Failed(request_id=request.id, code=ErrorCode.REQUEST_CANCELED, message="")
+    )
+    ended = registry.set_class(request.id, ServiceClass.BACKGROUND)
+    assert ended.service_class is ServiceClass.INTERACTIVE

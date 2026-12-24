@@ -41,6 +41,10 @@ class Load(_Message):
     budgets: dict[str, int] | None = None
     """Bytes per pool, or None for automatic."""
     limits: Limits = Limits()
+    first_generation: int = Field(default=1, ge=1)
+    first_group_id: GroupId = Field(default=1, ge=1)
+    """Where this process starts to count. A process that replaces another gets higher numbers
+    than the old one can have reached, so an old edit never matches. See docs/adr/0028."""
     victim_order: int = Field(default=0, ge=0, le=4)
     """Half seconds to wait at critical pressure before the first victim.
 

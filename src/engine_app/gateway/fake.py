@@ -136,6 +136,12 @@ class FakeRegistry:
             self._records[request_id] = self._apply(old, event)
         return self._records[request_id]
 
+    def set_class(self, request_id: str, service_class: ServiceClass) -> RequestRecord:
+        old = self._records[request_id]
+        if not old.state.is_final:
+            self._records[request_id] = replace(old, service_class=service_class)
+        return self._records[request_id]
+
     def _apply(self, old: RequestRecord, event: RequestEvent) -> RequestRecord:
         now = self._clock.monotonic()
         match event:
