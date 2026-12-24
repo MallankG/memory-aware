@@ -1,6 +1,8 @@
 """Shared by the metrics and diagnostics tests: an app, traffic, and random status reports."""
 
-from collections.abc import AsyncIterator, Callable, Sequence
+import base64
+import hashlib
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -124,6 +126,43 @@ def parse(text: str) -> Series:
 def value(series: Series, name: str, **labels: str) -> float | None:
     wanted = {key.rstrip("_"): text for key, text in labels.items()}
     return series.get((name, tuple(sorted(wanted.items()))))
+
+
+PART = 7
+"""A cut-off secret counts as leaked when this many characters in a row appear."""
+
+
+class Secrets:
+    """Makes a different secret for every place, so a leak names its source."""
+
+    def __init__(self) -> None:
+        self.made: dict[str, str] = {}
+
+    def __call__(self, place: str) -> str:
+        digest = hashlib.sha256(place.encode()).digest()
+        # Letters and digits only, so the same text is valid in a path, a header and a name.
+        text = base64.b32encode(digest).decode().strip("=").lower()[:40]
+        self.made[place] = text
+        return text
+
+    def leaks(self, output: str) -> list[str]:
+        return [place for place, text in self.made.items() if any(hidden_forms(text, output))]
+
+
+def hidden_forms(secret: str, output: str) -> Iterator[bool]:
+    """True for each way in which the secret, or a part of it, is in the output."""
+    low, small = output.lower(), secret.lower()
+    yield any(small[i : i + PART] in low for i in range(len(small) - PART + 1))
+    yield small[::-1][:PART] in low
+    raw = secret.encode()
+    yield raw.hex()[:16] in low
+    for name in ("md5", "sha1", "sha256", "sha512"):
+        digest = hashlib.new(name, raw)
+        yield digest.hexdigest()[:12] in low
+        yield base64.b64encode(digest.digest()).decode()[:12] in output
+    for offset in range(3):  # Base64 looks different at each alignment.
+        coded = base64.b64encode(b"\0" * offset + raw).decode()
+        yield coded[4:20] in output
 
 
 # Reports as a broken or hostile worker could send them, so types are ignored on purpose.

@@ -3,13 +3,12 @@ import hashlib
 import json
 import platform
 import socket
-from collections.abc import Iterator
 from dataclasses import fields
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from gateway.metrics.scenario import OPERATOR, Service, reports, value
+from gateway.metrics.scenario import OPERATOR, PART, Secrets, Service, reports, value
 from hypothesis import given, settings
 
 from engine_app.contracts.enums import (
@@ -38,40 +37,6 @@ from engine_app.gateway.metrics.status import Reading
 from engine_app.worker.fake import Script
 
 NORMAL = Principal("chat", ServiceClass.NORMAL)
-PART = 7
-"""A cut-off secret counts as leaked when this many characters in a row appear."""
-
-
-class Secrets:
-    """Makes a different secret for every place, so a leak names its source."""
-
-    def __init__(self) -> None:
-        self.made: dict[str, str] = {}
-
-    def __call__(self, place: str) -> str:
-        digest = hashlib.sha256(place.encode()).digest()
-        # Letters and digits only, so the same text is valid in a path, a header and a name.
-        text = base64.b32encode(digest).decode().strip("=").lower()[:40]
-        self.made[place] = text
-        return text
-
-    def leaks(self, output: str) -> list[str]:
-        return [place for place, text in self.made.items() if any(_forms(text, output))]
-
-
-def _forms(secret: str, output: str) -> Iterator[bool]:
-    low = output.lower()
-    yield any(secret[i : i + PART] in low for i in range(len(secret) - PART + 1))
-    yield secret[::-1][:PART] in low
-    raw = secret.encode()
-    yield raw.hex()[:16] in low
-    for name in ("md5", "sha1", "sha256", "sha512"):
-        digest = hashlib.new(name, raw)
-        yield digest.hexdigest()[:12] in low
-        yield base64.b64encode(digest.digest()).decode()[:12] in output
-    for offset in range(3):  # Base64 looks different at each alignment.
-        coded = base64.b64encode(b"\0" * offset + raw).decode()
-        yield coded[4:20] in output
 
 
 def test_the_search_finds_hidden_forms() -> None:
