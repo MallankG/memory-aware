@@ -102,9 +102,7 @@ class _Line:
     def __init__(self, waiting: tuple[WaitingRequest, ...], idle: Idle) -> None:
         self.waiting = waiting
         self.idle = idle
-        self.by_age = [
-            (w, idle.row(w.service_class, w.shape)) for w in sorted(waiting, key=_age)
-        ]
+        self.by_age = [(w, idle.row(w.service_class, w.shape)) for w in sorted(waiting, key=_age)]
         self.by_class = {
             c: [item for item in self.by_age if item[0].service_class is c] for c in ServiceClass
         }

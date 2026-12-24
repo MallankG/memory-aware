@@ -160,9 +160,7 @@ class Ledger:
         # One label per step, also when it mixes both. The engine must measure under the same one.
         kind: OperationKind = "prefill" if group.prefilling else "decode"
         transient = group.layout.step(kind, chunk)
-        return (
-            transient is not None and self._pricer.peak(self._everything.both, transient).fits
-        )
+        return transient is not None and self._pricer.peak(self._everything.both, transient).fits
 
     def is_servable(self, row: Row) -> bool:
         """On this ledger, the request fits in a new group without using the reserve."""

@@ -403,9 +403,7 @@ class Engine:
         snapshot = self._snapshot(waiting)
 
         def plan(memory: Facts) -> Plan:
-            return self._policy.decide(
-                replace(snapshot, memory=memory), self._limits, self._memory
-            )
+            return self._policy.decide(replace(snapshot, memory=memory), self._limits, self._memory)
 
         def gain(plan: Plan) -> tuple[int, int]:
             return len(plan.admissions), plan.dispatch.chunk_tokens if plan.dispatch else 0
