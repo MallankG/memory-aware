@@ -29,7 +29,7 @@ from engine_app.contracts.messages import (
 from engine_app.contracts.status import StatusReport
 from engine_app.engine import EngineRequest
 from engine_app.gateway.factory import create_app
-from engine_app.gateway.fake import OPERATOR_KEY, FakeRegistry, fake_context
+from engine_app.gateway.fake import DEFAULT_KEYS, OPERATOR_KEY, FakeRegistry, fake_context
 from engine_app.platforms.fake.clock import FakeClock
 
 REVIEW = Principal("review", ServiceClass.BACKGROUND)
@@ -283,3 +283,24 @@ async def test_the_page_part_needs_no_key_and_is_served() -> None:
     assert script.headers["content-type"].startswith("text/javascript")
     assert style.headers["content-type"].startswith("text/css")
     assert "export function mountControls" in script.text and script.text.isascii()
+
+
+async def test_the_registry_learns_a_class_only_after_the_worker_accepted_it() -> None:
+    service = Service(ScriptedWorker())
+    name = service.queued()
+
+    def shown() -> ServiceClass:
+        (record,) = service.registry.list(DEFAULT_KEYS[OPERATOR_KEY])
+        return record.service_class
+
+    def refuse(command: Control) -> Reply:
+        assert shown() is ServiceClass.BACKGROUND, "noted before the worker answered"
+        return Reply(call_id=command.call_id, error=ErrorCode.INVALID_STATE, message="No.")
+
+    service.worker.answer = refuse
+    change = {"service_class": "interactive"}
+    assert (await service.call("PATCH", f"/api/requests/{name}", change)).status_code == 409
+    assert shown() is ServiceClass.BACKGROUND
+    service.worker.answer = lambda command: Reply(call_id=command.call_id)
+    assert (await service.call("PATCH", f"/api/requests/{name}", change)).status_code == 200
+    assert shown() is ServiceClass.INTERACTIVE
