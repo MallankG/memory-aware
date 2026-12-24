@@ -1,6 +1,6 @@
 # 0017 Memory and pressure on Linux
 
-Status: accepted for `platforms/linux/`. The contract change at the end is only proposed.
+Status: accepted for `platforms/linux/`.
 
 ## File cache inside a container
 
@@ -39,24 +39,6 @@ These are starting values, not calibrated. WP-19 replaces them. Critical needs t
 
 An event is dated at the start of its interval. The engine cancels a second request only for a critical signal newer than the last cancellation. Dating it at the end would let stalls from before a cancellation justify the next one.
 
-## Proposed contract change: which pool a platform reports
+## Which pool is reported
 
-A pool is `unified` when the model runs in system memory, and `host` beside a separate GPU. Only the backend knows which, and a platform may not import one. `PlatformPlugin.create` takes no argument, so nobody can tell the platform. An installed GPU proves nothing: MLX on the CPU keeps its cache in `unified` even on a machine with one, and the engine refuses a model whose pool has no budget.
-
-```python
-class PlatformFactory(Protocol):
-    def __call__(self, *, separate_gpu: bool = False) -> Platform: ...
-
-
-@dataclass(frozen=True, slots=True)
-class PlatformPlugin:
-    name: str
-    probe: Callable[[], Availability]
-    create: PlatformFactory
-```
-
-The worker would call `plugin.create(separate_gpu=bool(backend.device_pools()))`. The gateway and the CLI keep calling `create()`.
-
-- Affected: `create` in the fake, macOS and Windows plugins has to accept the argument. macOS can ignore it.
-- The Linux `create` accepts it already, and its default satisfies the present contract.
-- Until then a machine with a GPU reports its system memory as `unified`. The engine still works, but the status shows the wrong name, and the automatic budget would be 50% of RAM instead of 25%.
+The platform is told with `separate_gpu`, see 0027.

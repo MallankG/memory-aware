@@ -15,10 +15,6 @@ def probe() -> Availability:
 
 
 def create(*, separate_gpu: bool = False) -> Platform:
-    """Pass `separate_gpu=bool(backend.device_pools())`.
-
-    `PlatformPlugin.create` has no such argument yet. See docs/adr/0017-linux-platform.md.
-    """
     return LinuxPlatform(separate_gpu=separate_gpu)
 
 
