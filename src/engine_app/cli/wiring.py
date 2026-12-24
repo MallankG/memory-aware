@@ -1,27 +1,34 @@
-"""The one place where these commands meet the packages WP-09 to WP-14.
+"""Puts the service together. This is the only place that knows every part."""
 
-Nothing here works yet. At integration every function that raises NotWired gets its body, and
-NotWired goes away. docs/handoff/WP-15.md says what each one needs.
-"""
-
-from collections.abc import Callable, Sequence
+import asyncio
+import logging.config
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
 
 from engine_app import discovery
+from engine_app.catalog import CatalogError, ModelCatalog, default_backend
+from engine_app.config.budget import budget_bytes
+from engine_app.config.errors import SettingsError
+from engine_app.config.logs import log_config
+from engine_app.config.settings import load_settings, settings_path
+from engine_app.contracts.errors import ApiError
 from engine_app.contracts.memory import Bytes
 from engine_app.contracts.platform import Platform
-from engine_app.contracts.requests import Limits, ModelRef
-from engine_app.memory import CalibrationTable
+from engine_app.contracts.requests import ModelProfile, ModelRef, Settings
+from engine_app.gateway.app.service import Service, StartFailed
+from engine_app.gateway.app.supervisor import WorkerFailed
+from engine_app.gateway.auth.authenticator import KeyAuthenticator
+from engine_app.gateway.auth.store import KeyStore, KeyStoreError
+from engine_app.gateway.operator.registry import Registry
+from engine_app.platforms.common.system_clock import SystemClock
 
-
-class NotWired(Exception):
-    """This build lacks the part. The message is safe to show."""
+WORKER_COMMAND: Sequence[str] | None = None
+"""How to start the worker process. None for the real one. Tests replace it."""
 
 
 class SetupProblem(Exception):
-    """The command cannot start. The message says what to do and holds no secret."""
+    """The command cannot do its work. The message says what to do and holds no secret."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,62 +44,73 @@ class ServeOptions:
 
 @dataclass(frozen=True, slots=True)
 class ModelSetup:
-    """One model as the worker will load it."""
+    """One model as the worker will load it. `calibrate` and `serve` use the same."""
 
     model: ModelRef
+    profile: ModelProfile
+    settings: Settings
     budgets: Bytes
-    limits: Limits
-
-
-class TableStore(Protocol):
-    def load(self) -> CalibrationTable | None: ...
-
-    def save(self, table: CalibrationTable) -> None: ...
+    """Pools of a GPU are missing, because only the worker may ask for them."""
 
 
 def platform() -> Platform:
     """The adapter for this machine. The fake one is never chosen by itself."""
-    found = {n: p for n, p in discovery.platforms().items() if n != "fake"}
-    for plugin in found.values():
-        if plugin.probe().ok:
+    reasons = []
+    for name, plugin in discovery.platforms().items():
+        if name == "fake":
+            continue
+        if (found := plugin.probe()).ok:
             return plugin.create()
-    raise SetupProblem("No platform adapter supports this system yet. Run: engine doctor")
+        reasons.append(f"{name}: {found.reason}")
+    raise SetupProblem(f"This system is not supported ({'; '.join(reasons) or 'none found'}).")
 
 
-def installed_model(alias: str, backend: str | None) -> ModelRef:
-    """WP-12: ModelCatalog(paths.models).resolve(alias, backend or default_backend())."""
-    raise NotWired("The model catalog is not part of this build yet.")
+def catalog(here: Platform) -> ModelCatalog:
+    return ModelCatalog(here.paths().models)
 
 
-def worker_command() -> Sequence[str] | None:
-    """How to start the worker process. None for the default of WP-09. Tests replace it."""
-    return None
+def model_setup(options: ServeOptions, here: Platform) -> ModelSetup:
+    if options.config is not None and not options.config.is_file():
+        raise SetupProblem("The settings file given with --config does not exist.")
+    pools = here.pools()
+    try:
+        settings = load_settings(
+            options.config or settings_path(here),
+            pools,
+            overrides={"model": options.alias, "port": options.port, "budget": options.budget},
+        )
+        budgets = budget_bytes(settings.budget_mib, pools)
+        models = catalog(here)
+        model = models.resolve(settings.model, options.backend or default_backend())
+        return ModelSetup(model, models.profile(settings.model), settings, budgets)
+    except (SettingsError, ApiError, CatalogError) as error:
+        raise SetupProblem(str(error)) from None
 
 
-def model_setup(options: ServeOptions) -> ModelSetup:
-    """WP-11: load_settings and budget_bytes. Then installed_model."""
-    raise NotWired("Settings are not part of this build yet.")
-
-
-def table_store(model: ModelRef) -> TableStore:
-    """WP-09: CalibrationStore(platform()) with read and write for this model."""
-    raise NotWired("Saved measurements are not part of this build yet.")
-
-
-def serve(options: ServeOptions) -> int:
-    """WP-09: Service(...).run(), and the exit code."""
-    raise NotWired("The service is not part of this build yet.")
-
-
-def configured_port() -> int | None:
-    """WP-11: the port from file and environment."""
-    return None
-
-
-def doctor_checks() -> Sequence[tuple[str, Callable[[], object]]]:
-    """More checks as (name, function). A function returns a doctor.Result.
-
-    WP-11: settings are valid, the key file is private, an operator key exists.
-    WP-12: ModelCatalog.installed() is not empty. WP-09: each of them has measurements.
-    """
-    return ()
+def serve(options: ServeOptions) -> None:
+    """Run the service until it is told to stop."""
+    # Before anything can log. The server and the libraries then use it too.
+    logging.config.dictConfig(log_config())
+    here = platform()
+    setup = model_setup(options, here)
+    keys = KeyStore(here)
+    clock = SystemClock()
+    try:
+        if not any(entry.verifier for entry in keys.read().values()):
+            logging.getLogger(__name__).warning(
+                "no key exists yet, so nobody can use the service. "
+                "Run: engine key create NAME --class interactive"
+            )
+        service = Service(
+            settings=setup.settings,
+            model=setup.model,
+            authenticator=KeyAuthenticator(keys),
+            registry=Registry(clock),
+            platform=here,
+            clock=clock,
+            profiles={setup.settings.model: setup.profile},
+            command=WORKER_COMMAND,
+        )
+        asyncio.run(service.run())
+    except (KeyStoreError, StartFailed, WorkerFailed) as error:
+        raise SetupProblem(str(error)) from None

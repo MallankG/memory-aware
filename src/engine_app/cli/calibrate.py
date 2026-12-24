@@ -7,6 +7,7 @@ import typer
 
 from engine_app.cli import wiring
 from engine_app.engine.calibration import longest_row
+from engine_app.worker.calibration import CalibrationStore
 from engine_app.worker.measuring import MeasureJob, MeasuringFailed, WrongTable, measure_in_child
 
 
@@ -34,22 +35,24 @@ def register(app: typer.Typer) -> None:
         """
         options = wiring.ServeOptions(alias, budget=budget, config=config, backend=backend)
         try:
-            setup = wiring.model_setup(options)
-            store = wiring.table_store(setup.model)
-            job = MeasureJob(setup.model, setup.budgets, setup.limits, seconds=minutes * 60)
+            here = wiring.platform()
+            setup = wiring.model_setup(options, here)
+            store = CalibrationStore(here)
+            limits = setup.settings.limits
+            job = MeasureJob(setup.model, setup.budgets, limits, seconds=minutes * 60)
             result = measure_in_child(
                 job,
-                None if fresh else store.load(),
+                None if fresh else store.read(setup.model),
                 progress=lambda message: typer.echo(message, err=True),
-                save=store.save,
+                save=lambda table: store.write(setup.model, table),
             )
         except WrongTable as problem:
             typer.echo(f"{problem}\nTo replace them, run again with --fresh.", err=True)
             raise typer.Exit(2) from None
-        except (wiring.NotWired, wiring.SetupProblem, MeasuringFailed) as problem:
+        except (wiring.SetupProblem, MeasuringFailed) as problem:
             typer.echo(str(problem), err=True)
             raise typer.Exit(2) from None
-        longest = longest_row(result.table, setup.limits.chunk_tokens)
+        longest = longest_row(result.table, limits.chunk_tokens)
         if longest == 0:
             typer.echo("No size could be measured. Choose a higher budget or more time.", err=True)
             raise typer.Exit(1)

@@ -13,9 +13,10 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from engine_app import discovery
 from engine_app.engine.calibration import calibrate, warm_up
 from engine_app.memory import CalibrationTable
-from engine_app.worker.measuring import table_source
+from engine_app.worker.calibration import calibration_source
 
 from .calibration import sizes
 from .environment import code_version, condition, machine
@@ -86,7 +87,7 @@ def _check(spec: Spec) -> None:
 def calibrate_here(spec: Spec, trace: Trace, file: Path | None = None) -> CalibrationTable:
     """Measure what this trace needs, on top of what the file already holds."""
     backend, model = create_backend(spec)
-    source = table_source(spec.backend, spec.revision)
+    source = calibration_source(model, discovery.backends()[spec.backend].probe().reason)
     table = CalibrationTable(source)
     if file is not None and file.exists():
         try:

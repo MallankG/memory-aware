@@ -14,13 +14,18 @@ from typing import Annotated, Literal
 import typer
 
 from engine_app import discovery
+from engine_app.catalog import ModelCatalog
 from engine_app.cli import wiring
 from engine_app.cli.serve import LOOPBACK, port_is_free
+from engine_app.config.errors import SettingsError
+from engine_app.config.settings import load_settings, settings_path
 from engine_app.contracts.backend import BackendPlugin
 from engine_app.contracts.enums import PressureLevel
 from engine_app.contracts.memory import MIB
 from engine_app.contracts.platform import Platform, PlatformPlugin, PressureEvent
 from engine_app.contracts.requests import Settings
+from engine_app.gateway.auth.store import ADMIN, KeyStore, KeyStoreError
+from engine_app.worker.calibration import CalibrationStore, calibration_source
 
 GIB = 1024 * MIB
 DISK_LOW = 10 * GIB
@@ -200,22 +205,96 @@ def _is_engine(port: int) -> bool:
         connection.close()
 
 
-def machine_checks(port: int) -> Sequence[Check]:
+def check_settings(platform: Platform) -> Result:
+    try:
+        # A file without a model is fine, because `engine serve` names one.
+        _settings(platform)
+    except SettingsError as error:
+        return Result("problem", str(error), "Correct the settings file or the environment.")
+    return Result("ok", "the settings are valid")
+
+
+def _settings(platform: Platform) -> Settings:
+    return load_settings(settings_path(platform), platform.pools(), overrides={"model": "any"})
+
+
+def check_keys(store: KeyStore) -> Result:
+    try:
+        entries = store.read()
+    except KeyStoreError as error:
+        return Result("problem", str(error), "Restore the file, or delete it and make new keys.")
+    active = [name for name, entry in entries.items() if entry.verifier and name != ADMIN]
+    if not active:
+        return Result(
+            "warning",
+            "no client has a key",
+            "Create one: engine key create NAME --class interactive",
+        )
+    return Result("ok", f"{len(active)} active client key{'s' if len(active) > 1 else ''}")
+
+
+def check_models(
+    catalog: ModelCatalog, tables: CalibrationStore, backends: Mapping[str, BackendPlugin]
+) -> Result:
+    """Installed, unchanged and measured on this machine."""
+    installed = [copy for copy in catalog.installed() if copy.backend in backends]
+    if not installed:
+        return Result("warning", "no model is installed", "Download one: engine pull coder")
+    unusable, unmeasured = [], []
+    for copy in installed:
+        if not copy.ready:
+            unusable.append(copy.alias)
+            continue
+        model = catalog.resolve(copy.alias, copy.backend)
+        device = backends[copy.backend].probe().reason
+        if tables.find(model, calibration_source(model, device)) is None:
+            unmeasured.append(copy.alias)
+    if unusable:
+        names = ", ".join(unusable)
+        return Result(
+            "warning", f"changed or out of date: {names}", f"Repair: engine pull {unusable[0]}"
+        )
+    if unmeasured:
+        return Result(
+            "warning",
+            f"no valid measurements for this machine: {', '.join(unmeasured)}",
+            f"Before serving it, run: engine calibrate {unmeasured[0]} --fresh",
+        )
+    return Result("ok", f"ready to serve: {', '.join(copy.alias for copy in installed)}")
+
+
+def configured_port(platform: Platform) -> int:
+    try:
+        return _settings(platform).port
+    except SettingsError:
+        return Settings(model="").port  # check_settings says what is wrong.
+
+
+def machine_checks(port: int | None) -> Sequence[Check]:
     checks: list[Check] = [
         ("System", lambda: check_system(discovery.platforms())),
         ("Model library", lambda: check_backends(discovery.backends())),
-        ("Port", lambda: check_port(port)),
     ]
     try:
         platform = wiring.platform()
     except wiring.SetupProblem:
         return checks  # The first check already says why, and the rest need an adapter.
+    chosen = port or configured_port(platform)
     return [
         *checks,
         ("Memory", lambda: check_memory(platform)),
         ("Memory pressure", lambda: check_pressure(platform)),
         ("Private files", lambda: check_private_files(platform)),
         ("Disk space", lambda: check_disk(platform.paths().models)),
+        ("Settings", lambda: check_settings(platform)),
+        ("Port", lambda: check_port(chosen)),
+        ("Keys", lambda: check_keys(KeyStore(platform))),
+        (
+            "Models",
+            lambda: check_models(
+                wiring.catalog(platform), CalibrationStore(platform), discovery.backends()
+            ),
+        ),
     ]
 
 
@@ -244,10 +323,9 @@ def register(app: typer.Typer) -> None:
             int | None, typer.Option(min=1, max=65535, help="Default: from the settings.")
         ] = None,
     ) -> None:
-        """Check system, model library, memory, disk, permissions and port."""
-        chosen = port or wiring.configured_port() or Settings(model="").port
+        """Check system, model library, memory, disk, permissions, settings, keys and models."""
         worst = 0
-        for name, check in [*machine_checks(chosen), *wiring.doctor_checks()]:
+        for name, check in machine_checks(port):
             result = run_check(check)
             typer.echo(without_home(f"{result.outcome:8} {name}: {result.found}"))
             if result.outcome != "ok":

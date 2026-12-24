@@ -2,17 +2,15 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from e2e.service import REAL_MODEL, SERVICE_EXISTS, Installation, Service, StartService
+from e2e.service import Installation, Service, StartService
 
 
 @pytest.fixture(scope="session")
 def installation(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Installation]:
-    """Folders, keys and measurements that all tests share. A real model is measured once."""
-    assert SERVICE_EXISTS, "mark this test with needs_service"
+    """Folders, keys and measurements that all tests share. The model is measured once."""
     installation = Installation(tmp_path_factory.mktemp("e2e"))
     try:
-        if REAL_MODEL:
-            print(installation.calibrate())
+        print(installation.calibrate())
         yield installation
     finally:
         installation.close()
@@ -36,6 +34,18 @@ def review(installation: Installation) -> str:
 @pytest.fixture(scope="session")
 def operator(installation: Installation) -> str:
     return installation.operator_key()
+
+
+@pytest.fixture(scope="module")
+def service(installation: Installation) -> Iterator[Service]:
+    """One running service with default settings for all tests of a module."""
+    installation.set_pressure("normal")
+    service = Service(installation)
+    try:
+        service.wait_ready()
+        yield service
+    finally:
+        service.close()
 
 
 @pytest.fixture

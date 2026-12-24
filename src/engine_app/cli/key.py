@@ -5,29 +5,17 @@ from typing import Annotated
 
 import typer
 
-from engine_app import discovery
+from engine_app.cli import wiring
 from engine_app.contracts.enums import ServiceClass
 from engine_app.gateway.auth.store import KeyStore, KeyStoreError
 
 _ONCE = "This key is shown only now. Store it in a safe place."
 
 
-def _store() -> KeyStore:
-    problems = []
-    for name, plugin in discovery.platforms().items():
-        if name == "fake":
-            continue
-        found = plugin.probe()
-        if found.ok:
-            return KeyStore(plugin.create())
-        problems.append(f"{name}: {found.reason}")
-    raise KeyStoreError(f"This system is not supported ({'; '.join(problems) or 'none found'}).")
-
-
 def _run[T](action: Callable[[KeyStore], T]) -> T:
     try:
-        return action(_store())
-    except KeyStoreError as error:
+        return action(KeyStore(wiring.platform()))
+    except (KeyStoreError, wiring.SetupProblem) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from None
 

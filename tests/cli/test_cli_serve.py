@@ -8,21 +8,20 @@ from engine_app.cli.main import build_app
 from engine_app.cli.serve import port_is_free
 
 
-def test_options_and_exit_code_pass_through(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_options_pass_through(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[wiring.ServeOptions] = []
 
-    def serve(options: wiring.ServeOptions) -> int:
+    def serve(options: wiring.ServeOptions) -> None:
         seen.append(options)
-        return 3
 
     monkeypatch.setattr(wiring, "serve", serve)
     result = CliRunner().invoke(build_app(), ["serve", "coder", "--port", "9100"])
-    assert result.exit_code == 3
+    assert result.exit_code == 0
     assert seen == [wiring.ServeOptions("coder", port=9100)]
 
 
 def test_a_setup_problem_is_shown_without_a_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
-    def serve(options: wiring.ServeOptions) -> int:
+    def serve(options: wiring.ServeOptions) -> None:
         raise wiring.SetupProblem("Port 9000 is in use. Choose another with --port.")
 
     monkeypatch.setattr(wiring, "serve", serve)

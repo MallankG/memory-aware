@@ -6,13 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from bench.runner import calibration_source as bench_source
-from bench.targets import Spec
 from engine_app import discovery
 from engine_app.backends.fake.backend import FakeBackend, FakeConfig
 from engine_app.contracts.backend import Availability, BackendPlugin, ModelInfo
 from engine_app.contracts.enums import WorkerState
-from engine_app.contracts.memory import MIB, UNIFIED, Bytes, PoolCapacity
+from engine_app.contracts.memory import MIB, UNIFIED, Bytes
 from engine_app.contracts.messages import Load, Ready, ToGateway
 from engine_app.contracts.requests import ModelRef
 from engine_app.engine import Engine
@@ -20,38 +18,8 @@ from engine_app.memory import CalibrationPoint, CalibrationTable
 from engine_app.memory.calibration import OPERATION_KINDS
 from engine_app.platforms.common.system_clock import SystemClock
 from engine_app.platforms.fake.platform import FakePlatform
-from engine_app.worker.budgets import BadBudget, choose_budgets
 from engine_app.worker.calibration import CalibrationStore, calibration_source
 from engine_app.worker.setup import LoadRefused, prepare
-
-RAM = PoolCapacity(UNIFIED, "unified", 16_384 * MIB)
-GPU = PoolCapacity("gpu:0", "device", 12_000 * MIB, used_by_others=1_000 * MIB)
-HOST = PoolCapacity("host", "host", 32_768 * MIB)
-
-
-def test_mem_06_automatic_budgets_follow_the_table() -> None:
-    assert choose_budgets([RAM], None) == {UNIFIED: 8_192 * MIB}
-    assert choose_budgets([HOST, GPU], None) == {"host": 8_192 * MIB, "gpu:0": 8_600 * MIB}
-    small = replace(RAM, total=1_600 * MIB)
-    assert choose_budgets([small], None) == {UNIFIED: 1_024 * MIB}
-    tiny = replace(RAM, total=1_000 * MIB)
-    assert choose_budgets([tiny], None) == {UNIFIED: 750 * MIB}
-
-
-def test_mem_06_overrides_are_checked_and_missing_pools_filled_in() -> None:
-    chosen = choose_budgets([HOST, GPU], {"gpu:0": 2_048 * MIB})
-    assert chosen == {"host": 8_192 * MIB, "gpu:0": 2_048 * MIB}
-    assert choose_budgets([RAM], {UNIFIED: 1_024 * MIB}) and choose_budgets(
-        [RAM], {UNIFIED: 12_288 * MIB}
-    )
-    for size in (1_023, 12_289):
-        with pytest.raises(BadBudget, match=r"between 1,024 and 12,288 MiB"):
-            choose_budgets([RAM], {UNIFIED: size * MIB})
-    with pytest.raises(BadBudget, match="This machine has: unified"):
-        choose_budgets([RAM], {"gpu:0": 2_048 * MIB})
-    with pytest.raises(BadBudget, match="No memory was assigned"):
-        choose_budgets([RAM], {})
-
 
 # Calibration store
 
@@ -97,20 +65,21 @@ def test_a_table_for_other_facts_or_a_damaged_file_is_not_used(tmp_path: Path) -
     assert store.find(model, table.source) is None
 
 
-def test_models_with_similar_names_have_different_files(tmp_path: Path) -> None:
+def test_each_copy_has_one_file_whatever_the_alias(tmp_path: Path) -> None:
     store = CalibrationStore(FakePlatform(tmp_path))
-    names = ("a/b", "a_b", "a:b", "../a", "A_b")
-    paths = [store.path(ModelRef(name, "mlx", tmp_path, "0")) for name in names]
-    assert len(set(paths)) == len(names)
+    folders = ("a/b", "a_b", "a:b", "A_b")
+    paths = [store.path(ModelRef("coder", "mlx", tmp_path / name, "0")) for name in folders]
+    assert len(set(paths)) == len(folders)
     assert {path.parent for path in paths} == {tmp_path / "data" / "calibration"}
+    assert store.path(ModelRef("coder-7b", "mlx", tmp_path / "a/b", "0")) == paths[0]
 
 
-def test_the_source_text_equals_that_of_the_benchmark() -> None:
-    """So a table measured by `engine bench` stays valid when `engine calibrate` takes over."""
-    model = ModelRef("coder", "mlx", Path("x"), "rev-1")
-    device = discovery.backends()["mlx"].probe().reason
-    expected = bench_source(Spec("engine", "mlx", model.path, "coder", "rev-1"))
-    assert calibration_source(model, device) == expected
+def test_the_source_names_backend_device_and_revision() -> None:
+    model = ModelRef("coder", "x", Path("somewhere"), "rev-1")
+    source = calibration_source(model, "a device")
+    assert source.startswith("measured on ") and "somewhere" not in source
+    assert source.endswith("a device; x backend; model revision rev-1")
+    assert "default device" in calibration_source(model, "")
 
 
 # The load check
@@ -152,6 +121,24 @@ def build(tmp_path: Path, sent: list[ToGateway]) -> Prepare:
         return engine
 
     return make
+
+
+def test_mem_06_a_budget_that_is_not_allowed_is_refused_with_the_range(
+    build: Prepare, tmp_path: Path
+) -> None:
+    """The rule itself is tested in tests/config/test_budget.py."""
+    with pytest.raises(LoadRefused, match=r"1,024 to 18,432 MiB"):
+        build(model_in(tmp_path / "m"), budget_mib=1_023)
+    model = replace(model_in(tmp_path / "m"), backend="fake")
+    plugin = BackendPlugin("fake", lambda: Availability(True), FakeBackend)
+    with pytest.raises(LoadRefused, match="No memory was assigned"):
+        prepare(
+            Load(model=model, budgets={}),
+            plugins={"fake": plugin},
+            platform=FakePlatform(tmp_path),
+            clock=SystemClock(),
+            emit=lambda message: None,
+        )
 
 
 def test_mem_07_a_model_that_cannot_fit_is_refused_before_its_weights_are_opened(

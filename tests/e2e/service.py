@@ -33,12 +33,6 @@ from e2e.processes import Child
 
 from engine_app.platforms.common.directories import standard_paths
 
-# ---------------------------------------------------------------------------------------------
-# WIRING. See docs/handoff/WP-15.md.
-
-SERVICE_EXISTS = False
-"""The one switch. Set it to True when `engine serve` works, then remove it and `needs_service`."""
-
 WORKER_NAMES = ("engine_app.worker", "fake_engine.py worker")
 """One of these is in the command line of the worker process, and not in that of the gateway."""
 
@@ -51,8 +45,6 @@ def settings_text(settings: Mapping[str, Any]) -> str:
             simple += [f"\n[{name}]", *(f"{k} = {json.dumps(v)}" for k, v in table.items())]
     return "\n".join(simple) + "\n"
 
-
-# ---------------------------------------------------------------------------------------------
 
 REAL_MODEL = os.environ.get("ENGINE_E2E_MODEL")
 MODEL = REAL_MODEL or "fake"
@@ -71,10 +63,6 @@ CALIBRATE_S = 3600.0 if REAL_MODEL else 120.0
 type ServiceClassName = Literal["interactive", "normal", "background"]
 type Level = Literal["normal", "warning", "critical", "stop"]
 
-needs_service = pytest.mark.skipif(
-    not SERVICE_EXISTS,
-    reason="waits for WP-09 to WP-14: set SERVICE_EXISTS in tests/e2e/service.py",
-)
 fake_only = pytest.mark.skipif(REAL_MODEL is not None, reason="needs the fake backend")
 
 
@@ -221,6 +209,7 @@ class Service:
         settings: Mapping[str, Any] | None = None,
         *options: str,
         step_s: float = STEP_S,
+        alias: str = MODEL,
     ) -> None:
         self.installation = installation
         self.port = free_port()
@@ -229,7 +218,7 @@ class Service:
         file.write_text(settings_text(settings or {}), encoding="utf-8")
         self.child = installation.spawn(
             "serve",
-            MODEL,
+            alias,
             *("--port", str(self.port), "--config", str(file)),
             *options,
             extra=None if REAL_MODEL else {fake_engine.STEP: str(step_s)},

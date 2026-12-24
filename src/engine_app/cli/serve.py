@@ -48,8 +48,7 @@ def register(app: typer.Typer) -> None:
         """Run the service in the foreground. Stop it with Ctrl-C."""
         options = wiring.ServeOptions(alias, port, budget, config, backend)
         try:
-            code = wiring.serve(options)
-        except (wiring.NotWired, wiring.SetupProblem) as problem:
+            wiring.serve(options)
+        except wiring.SetupProblem as problem:
             typer.echo(str(problem), err=True)
             raise typer.Exit(2) from None
-        raise typer.Exit(code)

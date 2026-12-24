@@ -8,8 +8,8 @@ from typing import NoReturn, cast
 from engine_app.contracts.enums import ServiceClass
 from engine_app.contracts.errors import ApiError, ErrorCode
 from engine_app.contracts.requests import ChatMessage, ModelProfile, Sampling
+from engine_app.gateway.request_id import PATTERN
 
-REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 MAX_MESSAGES = 128
 MAX_STOPS = 4
 _FIELD_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
@@ -215,7 +215,7 @@ def validate(
 def requested_id(values: Sequence[str]) -> str | None:
     if not values:
         return None
-    if len(values) > 1 or not REQUEST_ID.fullmatch(values[0]):
+    if len(values) > 1 or not PATTERN.fullmatch(values[0]):
         _invalid(
             "X-Request-ID must be 1 to 64 letters, digits, dots, dashes or underscores.",
             "X-Request-ID",

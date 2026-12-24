@@ -9,13 +9,13 @@ from engine_app.contracts.memory import MIB, UNIFIED
 from engine_app.contracts.requests import Limits
 from engine_app.engine.calibration import longest_row
 from engine_app.memory import CalibrationTable
+from engine_app.worker.calibration import calibration_source
 from engine_app.worker.measuring import (
     MeasureJob,
     MeasuringFailed,
     WrongTable,
     measure,
     measure_in_child,
-    table_source,
 )
 
 JOB = MeasureJob(FAKE_MODEL, {UNIFIED: 3072 * MIB}, Limits(max_active=2))
@@ -26,7 +26,7 @@ def test_a_child_measures_reports_and_saves() -> None:
     saved: list[CalibrationTable] = []
     result = measure_in_child(JOB, None, messages.append, saved.append)
     assert result.complete and result.table == saved[-1]
-    assert result.table.source == table_source("fake", "0")
+    assert result.table.source == calibration_source(FAKE_MODEL, "")
     assert longest_row(result.table, 256) > 2560
     assert messages[0] == "loading the model" and len(messages) == len(saved) + 1
 
@@ -73,7 +73,3 @@ def test_no_time_means_nothing_new_is_measured() -> None:
 def test_a_model_that_does_not_fit_says_so() -> None:
     with pytest.raises(MeasuringFailed, match="does not fit its memory budget"):
         measure(MeasureJob(FAKE_MODEL, {UNIFIED: 100 * MIB}, Limits()))
-
-
-def test_a_model_revision_changes_the_source() -> None:
-    assert table_source("fake", "0") != table_source("fake", "1")

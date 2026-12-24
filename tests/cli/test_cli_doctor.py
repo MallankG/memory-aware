@@ -181,13 +181,19 @@ def test_the_command_prints_every_check(
     monkeypatch: pytest.MonkeyPatch, platform: FakePlatform
 ) -> None:
     monkeypatch.setattr(wiring, "platform", lambda: platform)
-    monkeypatch.setattr(
-        wiring, "doctor_checks", lambda: [("Keys", lambda: Result("warning", "none", "Make one."))]
-    )
     result = CliRunner().invoke(build_app(), ["doctor"])
-    for name in ("System", "Model library", "Port", "Memory", "Private files", "Disk", "Keys"):
+    for name in (
+        "System",
+        "Model library",
+        "Port",
+        "Memory",
+        "Private files",
+        "Disk",
+        "Keys",
+        "Models",
+    ):
         assert re.search(rf"^(ok|warning|problem) +{name}", result.stdout, re.MULTILINE), name
-    assert "Make one." in result.stdout and str(platform.root) not in result.stdout
+    assert "engine key create" in result.stdout and str(platform.root) not in result.stdout
     assert result.exit_code == int("problem" in result.stdout.split("\n\n")[0])
 
 

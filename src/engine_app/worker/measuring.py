@@ -17,9 +17,9 @@ from engine_app.contracts.memory import Bytes
 from engine_app.contracts.requests import ChatMessage, Limits, ModelRef
 from engine_app.engine.calibration import calibrate_service, warm_up
 from engine_app.memory import CalibrationTable
-from engine_app.platforms.common.machine import machine
 
-LIBRARIES = {"mlx": ("mlx", "mlx-lm"), "llamacpp": ("llama-cpp-python",)}
+from .calibration import calibration_source
+
 _STOP_WAIT_S = 5.0
 
 
@@ -49,22 +49,6 @@ class Measured:
     """False if time ran out. Running the same job again continues."""
 
 
-def table_source(backend: str, revision: str) -> str:
-    """What a table depends on: machine, device, library versions and model files.
-
-    Starts the model library to ask for the device, so call it in a worker process.
-    """
-    m = machine()
-    found = [
-        f"{name} {m.packages[name]}" for name in LIBRARIES.get(backend, ()) if name in m.packages
-    ]
-    device = discovery.backends()[backend].probe().reason or "default device"
-    return (
-        f"measured on {m.model}, {m.processor}, {device}; "
-        f"{', '.join([f'{backend} backend', *found])}; model revision {revision}"
-    )
-
-
 def check_source(table: CalibrationTable, source: str) -> None:
     """Raise WrongTable unless the table was measured under these conditions."""
     if table.source != source:
@@ -82,9 +66,9 @@ def measure(
 ) -> Measured:
     """Load the model here and add what `table` lacks. Use measure_in_child for a real model."""
     plugin = discovery.backends().get(job.model.backend)
-    if plugin is None or not plugin.probe().ok:
+    if plugin is None or not (available := plugin.probe()).ok:
         raise MeasuringFailed(f"The {job.model.backend} backend is not available here.")
-    source = table_source(job.model.backend, job.model.revision)
+    source = calibration_source(job.model, available.reason)
     if table is None:
         table = CalibrationTable(source)
     check_source(table, source)

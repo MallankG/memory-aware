@@ -9,7 +9,6 @@ ENGINE_FAKE_ROOT names the folder that stands for the user's folders.
 """
 
 import asyncio
-import importlib
 import os
 import sys
 import time
@@ -20,17 +19,23 @@ if __name__ in ("__main__", "__mp_main__"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from engine_app import discovery
-from engine_app.backends.fake.backend import FAKE_MODEL, FakeBackend
+from engine_app.backends.fake.backend import FakeBackend, FakeConfig
+from engine_app.catalog.store import Installed
 from engine_app.cli import wiring
 from engine_app.cli.main import main
 from engine_app.contracts.backend import Availability, BackendPlugin, StepResult
 from engine_app.contracts.enums import PressureLevel
-from engine_app.contracts.platform import PlatformPlugin, PressureEvent
-from engine_app.contracts.requests import ModelRef
+from engine_app.contracts.errors import ApiError, ErrorCode
+from engine_app.contracts.platform import Platform, PlatformPlugin, PressureEvent
+from engine_app.contracts.requests import ModelProfile, ModelRef
 from engine_app.platforms.common import posix_files
 from engine_app.platforms.common.system_clock import SystemClock
 from engine_app.platforms.fake.platform import FakePlatform
+from engine_app.worker.__main__ import serve
 
+ALIAS = "fake"
+OTHER_ALIAS = "fake-again"
+"""Another name of the same model."""
 ROOT = "ENGINE_FAKE_ROOT"
 STEP = "ENGINE_FAKE_STEP_S"
 """Seconds that one model step takes, so that work overlaps as in real life."""
@@ -74,27 +79,40 @@ class PacedBackend(FakeBackend):
 
 
 PLATFORM = PlatformPlugin("simulated", lambda: Availability(True), SharedPlatform)
-BACKEND = BackendPlugin("fake", lambda: Availability(True), PacedBackend)
+BACKEND = BackendPlugin("simulated", lambda: Availability(True), PacedBackend)
 
 
-def _installed(alias: str, backend: str | None) -> ModelRef:
-    if alias != FAKE_MODEL.alias:
-        raise wiring.SetupProblem(f"{alias} is not installed. Run: engine pull {alias}")
-    return FAKE_MODEL
+class SimulatedCatalog:
+    """One installed model. Its backend is not called "fake", so every rule for real ones holds."""
+
+    entries = ()
+
+    def __init__(self, platform: Platform) -> None:
+        self._folder = platform.paths().models / "fake.simulated"
+        file = self._folder / "model.safetensors"
+        if not file.exists():
+            self._folder.mkdir(parents=True, exist_ok=True)
+            with file.open("wb") as weights:
+                weights.truncate(FakeConfig().weights)  # Never written, so it takes no space.
+
+    def resolve(self, alias: str, backend: str) -> ModelRef:
+        if alias not in (ALIAS, OTHER_ALIAS):
+            raise ApiError(ErrorCode.MODEL_NOT_FOUND, f"No {alias}. Run: engine pull {alias}")
+        return ModelRef(alias, BACKEND.name, self._folder, "rev-1")
+
+    def profile(self, alias: str) -> ModelProfile:
+        # Enough text to fill the network buffers of a client that does not read.
+        return ModelProfile(max_output_tokens=30_000)
+
+    def installed(self) -> list[Installed]:
+        return [Installed(ALIAS, BACKEND.name, FakeConfig().weights, True)]
 
 
 def replace_machine() -> None:
-    discovery.platforms = lambda package="": {"simulated": PLATFORM}
-    discovery.backends = lambda package="": {"fake": BACKEND}
-    wiring.installed_model = _installed
-    wiring.worker_command = lambda: (sys.executable, str(Path(__file__).resolve()), "worker")
-
-
-def run_worker() -> int:
-    # Imported by name, because this module belongs to WP-09 and has not merged yet.
-    worker = importlib.import_module("engine_app.worker.__main__")
-    code: int = worker.serve(SharedPlatform, {"fake": BACKEND})
-    return code
+    discovery.platforms = lambda package="": {PLATFORM.name: PLATFORM}
+    discovery.backends = lambda package="": {BACKEND.name: BACKEND}
+    wiring.catalog = SimulatedCatalog  # type: ignore[assignment]
+    wiring.WORKER_COMMAND = (sys.executable, str(Path(__file__).resolve()), "worker")
 
 
 if __name__ in ("__main__", "__mp_main__"):
@@ -102,5 +120,5 @@ if __name__ in ("__main__", "__mp_main__"):
     replace_machine()
 if __name__ == "__main__":
     if sys.argv[1:] == ["worker"]:
-        os._exit(run_worker())
+        os._exit(serve(SharedPlatform, {BACKEND.name: BACKEND}))
     main()
