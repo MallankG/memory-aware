@@ -18,11 +18,13 @@ An engine with `victim_order` n waits up to n half seconds after pressure become
 | Question | Rule |
 | --- | --- |
 | Can the wait cause an allocation failure in this worker? | No step runs and nothing is admitted at critical pressure, so a waiting worker does not ask for more cache. It releases unused memory before it waits |
-| When does it not wait? | After a failed allocation of its own, or while its own use is above its share. Its own memory is then the problem |
-| When does the wait end early? | When available memory falls below half of the critical mark. Then every worker acts |
+| When does it not wait? | After a failed allocation of its own, or while its own use is above its share, because its own memory is then the problem. Also not while available memory is unknown or its reading is older than 2 seconds, because the early end below depends on it |
+| When does the wait end early? | When available memory falls below half of the critical mark, or its reading becomes older than 2 seconds. Then every worker acts |
 | When does it end without a victim? | When pressure is no longer critical, normally because an earlier worker gave memory back |
 | What does it need after the wait? | A reading or native signal from after the wait began, as between two victims today. An old signal does not justify a second victim |
 
-What remains: another program can take memory during the wait. The wait makes that risk longer by at most 2 seconds. The order is also fixed, so an earlier worker can end interactive work while a later one runs background work.
+Half of the critical mark is chosen, not measured. The final load test records available memory at the start and end of every wait, so the value can be confirmed or changed.
+
+What remains: another program can take memory during the wait. The wait makes that risk longer by at most 2 seconds. The order is also fixed, so an earlier worker can end interactive work while a later one runs background work. Give the least important model the number 0, so that it goes first.
 
 The engine does not read `victim_order` yet. That change follows WP-21, because both edit the engine loop, and it needs a test for every rule above. Until then, one event can still cancel work in several workers.
