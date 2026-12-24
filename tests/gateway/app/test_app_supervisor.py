@@ -12,11 +12,12 @@ from worker.peer import CHILD, MODEL, PATIENCE_S, eventually, submit
 from engine_app.contracts import messages as m
 from engine_app.contracts.enums import ReasonCode, WorkerState
 from engine_app.contracts.errors import ErrorCode
-from engine_app.contracts.requests import ModelRef
+from engine_app.contracts.memory import MIB, UNIFIED, Bytes
+from engine_app.contracts.requests import Limits, ModelRef
 from engine_app.gateway.app.link import WorkerLink
 from engine_app.gateway.app.supervisor import (
+    SupervisedWorker,
     Supervision,
-    Supervisor,
     WorkerFailed,
     worker_command,
 )
@@ -36,17 +37,20 @@ async def supervised(
     command: Sequence[str] | None = None,
     clock: SystemClock | FakeClock | None = None,
     model: ModelRef = MODEL,
-) -> AsyncIterator[tuple[WorkerLink, Supervisor]]:
+    budget: Callable[[], Bytes | None] = lambda: None,
+) -> AsyncIterator[tuple[WorkerLink, SupervisedWorker]]:
     clock = clock or SystemClock()
     link = WorkerLink(model.alias, clock, "estimated", tokenization_jobs=2)
-    supervisor = Supervisor(
-        link,
-        m.Load(model=model),
-        clock,
-        command or worker_command("fake"),
-        Supervision(first_backoff_s=0.05, load_attempts=3),
+    supervisor = SupervisedWorker(
+        model=model,
+        limits=Limits(),
+        budget=budget,
+        link=link,
+        clock=clock,
+        command=command or worker_command("fake"),
+        timing=Supervision(first_backoff_s=0.05, load_attempts=3),
     )
-    supervisor.start()
+    await supervisor.start()
     try:
         yield link, supervisor
     finally:
@@ -196,7 +200,9 @@ async def test_a_silent_worker_is_replaced() -> None:
     async with supervised(clock=clock) as (_, supervisor):
         await supervisor.wait_started()
         process = psutil.Process(supervisor.pid)
-        process.suspend()
+        # On Windows, the program in a virtual environment starts the real one as its child.
+        for part in (process, *process.children(recursive=True)):
+            part.suspend()
         passed = await advance_until(clock, 1.0, lambda: supervisor.pid != process.pid)
         assert passed >= Supervision().silence_s
 
@@ -256,3 +262,52 @@ async def test_stopping_ends_work_that_takes_longer_than_the_grace_period() -> N
         assert passed >= 15
         final = (await request)[-1]
         assert isinstance(final, m.Failed) and final.code is ErrorCode.DRAINING
+
+
+async def test_a_restart_asks_for_its_budget_again_after_it_was_counted() -> None:
+    asked: list[int] = []
+
+    def budget() -> Bytes:
+        asked.append(supervisor.starts)
+        return {UNIFIED: 4_096 * MIB // len(asked)}
+
+    async with supervised(budget=budget) as (link, supervisor):
+        await supervisor.wait_started()
+        assert (await supervisor.status()).pools[0].budget == 4_096 * MIB
+        assert (supervisor.starts, supervisor.restarts) == (1, 0)
+        supervisor.kill()
+        await eventually(lambda: supervisor.restarts == 1 and link.state is WorkerState.READY)
+        assert (await supervisor.status()).pools[0].budget == 2_048 * MIB
+        assert asked == [1, 2]
+
+
+async def test_the_alias_stays_listed_while_loading_restarting_and_stopped() -> None:
+    async with supervised() as (link, supervisor):
+        assert supervisor.models == ("fake",) and supervisor.state is WorkerState.STARTING
+        await supervisor.wait_started()
+        supervisor.kill()
+        await eventually(lambda: link.state is not WorkerState.READY)
+        assert supervisor.models == ("fake",)
+        await supervisor.stop(0)
+        assert supervisor.models == ("fake",)
+
+
+async def test_stopping_raises_while_the_process_may_still_exist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = FakeClock()
+    async with supervised(child("stuck"), clock) as (link, supervisor):
+        await supervisor.wait_started()
+        request = await stick(link)
+        with monkeypatch.context() as patch:
+            patch.setattr(supervisor, "kill", lambda: None)
+            stopping = asyncio.create_task(supervisor.stop(1))
+            await advance_until(clock, 1.0, stopping.done)
+            with pytest.raises(WorkerFailed, match="could not be stopped"):
+                await stopping
+            assert supervisor.pid is not None and supervisor.starts == 1
+        again = asyncio.create_task(supervisor.stop(1))
+        await advance_until(clock, 1.0, again.done)
+        await again
+        assert supervisor.pid is None
+        await request

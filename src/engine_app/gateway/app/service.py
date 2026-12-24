@@ -14,13 +14,12 @@ import uvicorn
 from engine_app.contracts.enums import ReasonCode
 from engine_app.contracts.gateway import Authenticator, GatewayContext, RequestRegistry
 from engine_app.contracts.memory import MIB
-from engine_app.contracts.messages import Load
 from engine_app.contracts.platform import Clock, Platform
 from engine_app.contracts.requests import ModelProfile, ModelRef, Settings
 from engine_app.gateway.factory import create_app
 
 from .link import WorkerLink
-from .supervisor import Supervision, Supervisor, WorkerFailed, worker_command
+from .supervisor import SupervisedWorker, Supervision, WorkerFailed, worker_command
 
 _log = logging.getLogger(__name__)
 HOST = "127.0.0.1"
@@ -58,21 +57,21 @@ class Service:
         self._settings = settings
         self._clock = clock
         self._authenticator = authenticator
-        self.link = WorkerLink(
-            model.alias, clock, platform.pressure_source, settings.intake.tokenization_jobs
-        )
-        budgets = settings.budget_mib
-        load = Load(
+        budget = settings.budget_mib
+        self.worker = SupervisedWorker(
             model=model,
-            budgets=None if budgets is None else {k: v * MIB for k, v in budgets.items()},
             limits=settings.limits,
-        )
-        self.supervisor = Supervisor(
-            self.link, load, clock, command or worker_command(), supervision
+            budget=lambda: None if budget is None else {k: v * MIB for k, v in budget.items()},
+            link=WorkerLink(
+                model.alias, clock, platform.pressure_source, settings.intake.tokenization_jobs
+            ),
+            clock=clock,
+            command=command or worker_command(),
+            timing=supervision,
         )
         self.context = GatewayContext(
             authenticator=authenticator,
-            worker=self.link,
+            worker=self.worker,
             registry=registry,
             clock=clock,
             port=self.port,
@@ -102,13 +101,13 @@ class Service:
 
         async def first_load() -> None:
             try:
-                await self.supervisor.wait_started()
+                await self.worker.wait_started()
             except WorkerFailed as error:
                 failure.append(str(error))
                 self._stop.set()
 
         with _quiet_errors(), self._signals():
-            self.supervisor.start()
+            await self.worker.start()
             server = asyncio.create_task(self._server.serve(sockets=[self._socket]))
             helpers = [
                 asyncio.create_task(first_load()),
@@ -119,20 +118,22 @@ class Service:
                 await asyncio.wait({server, stopped}, return_when=asyncio.FIRST_COMPLETED)
                 failed = bool(failure)
                 # HTTP stays up meanwhile, so that running replies can end.
-                await self.supervisor.stop(0 if failed else self._settings.shutdown_grace_s)
+                await self.worker.stop(0 if failed else self._settings.shutdown_grace_s)
             finally:
-                await self.supervisor.stop(0)  # Only matters if this task was canceled.
                 for helper in helpers:
                     helper.cancel()
-                self._server.should_exit = True
-                await server
+                try:
+                    await self.worker.stop(0)  # Only matters if this task was canceled.
+                finally:
+                    self._server.should_exit = True
+                    await server
         if failed:
             raise StartFailed(failure[0])
 
     def stop(self) -> None:
         """Begin a clean shutdown. A second call ends running work at once."""
         if self._stop.is_set():
-            self.supervisor.kill()
+            self.worker.kill()
             self._server.force_exit = True
         self._stop.set()
 
@@ -140,7 +141,7 @@ class Service:
         """SEC-3: a revoked key also ends the work it started."""
         while True:
             await self._clock.sleep(KEY_CHECK_S)
-            clients = self.link.clients()
+            clients = self.worker.link.clients()
             try:
                 # The answer may come from a file.
                 gone = await asyncio.to_thread(
@@ -149,7 +150,7 @@ class Service:
             except Exception as error:
                 _log.error("checking for revoked keys failed: %s", type(error).__name__)
                 continue
-            self.link.cancel_clients(gone, ReasonCode.CANCELED_OPERATOR)
+            self.worker.link.cancel_clients(gone, ReasonCode.CANCELED_OPERATOR)
 
     @contextmanager
     def _signals(self) -> Generator[None]:

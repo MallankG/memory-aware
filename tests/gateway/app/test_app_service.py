@@ -73,18 +73,18 @@ async def test_prs_04_the_service_reports_a_killed_worker_and_becomes_ready_agai
         if loading.status_code != 200:
             assert loading.json()["error"]["code"] == "loading"
         await ready(http)
-        events = app.context.worker.submit(submit("r1", tokens=20_000))
+        events = app.worker.submit(submit("r1", tokens=20_000))
         async for event in events:
             if isinstance(event, m.Delta):
                 break
-        psutil.Process(app.supervisor.pid).kill()
+        psutil.Process(app.worker.pid).kill()
         last = [event async for event in events][-1]
         assert isinstance(last, m.Failed) and last.reason is ReasonCode.FAILED_WORKER
         assert (await http.get("/healthz")).status_code == 200
         await ready(http)
-        reply = [event async for event in app.context.worker.submit(submit("r2"))]
+        reply = [event async for event in app.worker.submit(submit("r2"))]
         assert isinstance(reply[-1], m.Finished)
-    assert app.link.state is WorkerState.DRAINING
+    assert app.worker.state is WorkerState.DRAINING
 
 
 async def test_sec_01_only_loopback_is_opened() -> None:
@@ -108,13 +108,13 @@ async def test_sec_03_revoking_a_key_ends_the_work_of_that_client() -> None:
 
     async with running(app) as http:
         await ready(http)
-        revoked = app.context.worker.submit(request("r1", "chat", 25_000))
+        revoked = app.worker.submit(request("r1", "chat", 25_000))
         assert isinstance(await anext(revoked), m.Queued)
         del keys.keys["chat-key"]
         async with asyncio.timeout(PATIENCE_S):
             final = [event async for event in revoked][-1]
         assert isinstance(final, m.Failed) and final.reason is ReasonCode.CANCELED_OPERATOR
-        other = [e async for e in app.context.worker.submit(request("r2", "editor", 8))]
+        other = [e async for e in app.worker.submit(request("r2", "editor", 8))]
         assert isinstance(other[-1], m.Finished)
 
 
@@ -136,7 +136,7 @@ async def test_the_budget_of_the_settings_reaches_the_engine() -> None:
     app = service(budget_mib=5_000)
     async with running(app) as http:
         await ready(http)
-        (pool,) = (await app.context.worker.status()).pools
+        (pool,) = (await app.worker.status()).pools
         assert pool.budget == 5_000 * MIB and pool.baseline == 1_024 * MIB
 
 
@@ -144,10 +144,10 @@ async def test_stopping_twice_ends_a_worker_that_does_not_drain() -> None:
     app = service((sys.executable, CHILD, "stuck"))
     async with running(app) as http:
         await ready(http)
-        request = app.context.worker.submit(submit("r1"))
+        request = app.worker.submit(submit("r1"))
         await anext(request)
         app.stop()
-        await eventually(lambda: app.link.state is WorkerState.DRAINING)
+        await eventually(lambda: app.worker.state is WorkerState.DRAINING)
         app.stop()
         async with asyncio.timeout(PATIENCE_S):
             final = [event async for event in request][-1]
@@ -159,20 +159,34 @@ async def test_a_stop_signal_shuts_down_cleanly_and_restores_the_handler() -> No
     app = service()
     task = asyncio.create_task(app.run())
     async with asyncio.timeout(PATIENCE_S):
-        await app.supervisor.wait_started()
+        await app.worker.wait_started()
         signal.raise_signal(signal.SIGINT)
         await task
     assert signal.getsignal(signal.SIGINT) is before
-    assert app.supervisor.pid is None
+    assert app.worker.pid is None
 
 
 async def test_canceling_run_leaves_no_worker_behind() -> None:
     app = service()
     task = asyncio.create_task(app.run())
     async with asyncio.timeout(PATIENCE_S):
-        await app.supervisor.wait_started()
-        worker = psutil.Process(app.supervisor.pid)
+        await app.worker.wait_started()
+        worker = psutil.Process(app.worker.pid)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
     assert not worker.is_running()
+
+
+async def test_sec_04_an_unexpected_error_is_logged_without_its_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = service()
+
+    @app.app.get("/test/broken")
+    async def broken() -> None:
+        raise ValueError("zebra-marker")
+
+    async with running(app) as http:
+        assert (await http.get("/test/broken")).status_code == 500
+    assert "ValueError" in caplog.text and "zebra-marker" not in caplog.text

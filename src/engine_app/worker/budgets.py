@@ -28,6 +28,9 @@ def automatic(pool: PoolCapacity) -> int:
 
 def choose_budgets(pools: Sequence[PoolCapacity], wanted: Bytes | None) -> Mapping[PoolId, int]:
     """Use the wanted budgets and pick the rest automatically."""
+    if wanted is not None and not wanted:
+        # Must not turn into an automatic budget, which could be the share of another worker.
+        raise BadBudget("No memory was assigned to this model.")
     wanted = wanted or {}
     if unknown := sorted(set(wanted) - {pool.id for pool in pools}):
         names = ", ".join(pool.id for pool in pools)

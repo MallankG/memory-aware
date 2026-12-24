@@ -49,7 +49,7 @@ class _Stream:
 
 
 class WorkerLink:
-    """Implements WorkerClient."""
+    """The WorkerClient half of a SupervisedWorker."""
 
     def __init__(
         self,
@@ -90,7 +90,7 @@ class WorkerLink:
 
     @property
     def models(self) -> Sequence[str]:
-        """The one model of this service, also while it loads or restarts.
+        """The model of this worker, also while it loads, restarts or is stopped.
 
         A client then gets a 503 that says so, instead of a 404 for a model that exists.
         """

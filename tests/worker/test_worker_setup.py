@@ -49,6 +49,8 @@ def test_mem_06_overrides_are_checked_and_missing_pools_filled_in() -> None:
             choose_budgets([RAM], {UNIFIED: size * MIB})
     with pytest.raises(BadBudget, match="This machine has: unified"):
         choose_budgets([RAM], {"gpu:0": 2_048 * MIB})
+    with pytest.raises(BadBudget, match="No memory was assigned"):
+        choose_budgets([RAM], {})
 
 
 # Calibration store
