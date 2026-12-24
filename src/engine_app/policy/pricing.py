@@ -55,6 +55,10 @@ class QuickMemoryModel(MemoryModel, Protocol):
     Models without these methods work as well, only slower.
     """
 
+    def prices_like(self, other: MemoryModel) -> bool:
+        """`other` is certain to give the same answers. False if unsure."""
+        ...
+
     def same_price(self, row: RowShape) -> RowShape:
         """One row that stands for all with the same price, in every group and beside any row."""
         ...
@@ -335,9 +339,10 @@ _remembered = _Memory()
 
 def prices_for(memory: MemoryModel, limits: Limits, chunk: int) -> Prices:
     """What is known about exactly this model. Models are pure values, so the object decides."""
-    known = _remembered.prices
+    known, fast = _remembered.prices, quick(memory)
     for prices in known:
-        if prices.memory is memory and prices.chunk == chunk and prices.limits == limits:
+        same = prices.memory is memory or (fast is not None and fast.prices_like(prices.memory))
+        if same and prices.chunk == chunk and prices.limits == limits:
             break
     else:
         prices = Prices(memory, replace(limits), chunk)

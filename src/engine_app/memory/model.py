@@ -12,6 +12,7 @@ from engine_app.contracts.memory import (
     Bytes,
     CacheGeometry,
     GroupShape,
+    MemoryModel,
     Operation,
     OperationKind,
     PoolFacts,
@@ -171,9 +172,16 @@ class LayoutMemoryModel:
         if corrected:
             table = table.raised(op, temporary)
         model = self if table is self.calibration else replace(self, calibration=table)
+        if model is not self and not corrected:
+            # Only `observed` has changed, and no price depends on that.
+            object.__setattr__(model, "_prices", self._prices)
         return Observation(model, predicted, measured, temporary, corrected)
 
     # For the policy, which asks for many prices that differ in one row or not at all
+
+    def prices_like(self, other: MemoryModel) -> bool:
+        """True if `other` gives the same answers, because only a note in its table differs."""
+        return isinstance(other, LayoutMemoryModel) and other._prices is self._prices
 
     def same_price(self, row: RowShape) -> RowShape:
         """One row that stands for all with the same price, in every group and beside any row.

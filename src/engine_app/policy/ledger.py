@@ -1,7 +1,7 @@
 """Reservations and placement while one plan is being built."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from fractions import Fraction
 
 from engine_app.contracts.backend import GroupId
@@ -41,10 +41,13 @@ class Option:
     fits: bool
 
 
+NOTHING: Bytes = {}
+
+
 @dataclass(frozen=True, slots=True)
 class Refusal:
     reason: ReasonCode
-    peak: Bytes = field(default_factory=dict)
+    peak: Bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,7 +208,7 @@ class Ledger:
         if places is None:
             places = self._places[row.service_class] = self._find_places(row.service_class)
         if places.refusal is not None:
-            return Refusal(places.refusal)
+            return Refusal(places.refusal, NOTHING)
 
         compact = [g for g in places.joinable if g.layout.padding(row.shape)[1]]
         priced = [o for g in compact if (o := self._price(row, g)) is not None]
@@ -229,7 +232,7 @@ class Ledger:
         else:
             reason = places.group_refusal
         if len(priced) < 2:
-            return Refusal(reason, priced[0].peak if priced else {})
+            return Refusal(reason, priced[0].peak if priced else NOTHING)
         return Refusal(reason, min((o.peak for o in priced), key=self._pricer.tightness))
 
     def _find_places(self, service_class: ServiceClass) -> _Places:

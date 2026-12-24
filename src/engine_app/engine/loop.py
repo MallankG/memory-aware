@@ -7,7 +7,7 @@ which leave a note for the loop.
 
 import logging
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 
@@ -41,6 +41,8 @@ from engine_app.contracts.memory import (
     GroupShape,
     Operation,
     OperationKind,
+    PoolFacts,
+    PoolId,
     UncalibratedShape,
 )
 from engine_app.contracts.messages import (
@@ -66,6 +68,8 @@ from .request import EngineRequest, Request
 from .watch import MemoryWatch
 
 _log = logging.getLogger(__name__)
+
+type Facts = Mapping[PoolId, PoolFacts]
 
 _CANCEL_CODES = {
     ReasonCode.CANCELED_PRESSURE: (
@@ -393,26 +397,37 @@ class Engine:
 
         They count as in use, because nothing else can have them. Without this, a request
         could wait forever for memory that only the engine can give back.
-        """
 
-        def plan(released: bool = False) -> Plan:
-            snapshot = self._snapshot(waiting, released)
-            return self._policy.decide(snapshot, self._limits, self._memory)
+        All plans of one decision look at the same work at the same time. Only memory differs.
+        """
+        snapshot = self._snapshot(waiting)
+
+        def plan(memory: Facts) -> Plan:
+            return self._policy.decide(
+                replace(snapshot, memory=memory), self._limits, self._memory
+            )
 
         def gain(plan: Plan) -> tuple[int, int]:
             return len(plan.admissions), plan.dispatch.chunk_tokens if plan.dispatch else 0
 
-        first = plan()
+        first = plan(snapshot.memory)
         short = any(decision.reason in _NEEDS_MEMORY for decision in first.decisions)
         slow = first.dispatch is None or first.dispatch.chunk_tokens < self._chunk
         if not self._watch.has_reusable or not (short or (slow and self._groups)):
             return first
         admitted, chunk = gain(first)
-        more_admitted, larger_chunk = gain(plan(released=True))
+        expected = self._facts(released=True)
+        second = plan(expected)
+        more_admitted, larger_chunk = gain(second)
         if more_admitted <= admitted and larger_chunk <= chunk:
             return first
         self._watch.release_unused()
-        return plan()
+        measured = self._facts()
+        # Usually exactly what was expected. The same question then has the same answer.
+        return second if measured == expected else plan(measured)
+
+    def _facts(self, released: bool = False) -> Facts:
+        return self._watch.facts(self._ledger.reserved(), released=released)
 
     def _check_stall(self, plan: Plan) -> None:
         """Free memory when rows are ready but no step of theirs fits.
@@ -431,11 +446,11 @@ class Engine:
             self._stalled_at = None
             self._watch.allocation_failed()
 
-    def _snapshot(self, waiting: Iterable[Request], released: bool) -> Snapshot:
+    def _snapshot(self, waiting: Iterable[Request]) -> Snapshot:
         return Snapshot(
             now=self._clock.monotonic(),
             generation=self._generation,
-            memory=self._watch.facts(self._ledger.reserved(), released=released),
+            memory=self._facts(),
             waiting=tuple(request.as_waiting() for request in waiting),
             groups=tuple(group.as_state() for group in self._groups.values()),
             pressure=self._watch.state,

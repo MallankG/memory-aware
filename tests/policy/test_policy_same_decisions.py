@@ -204,9 +204,10 @@ def test_scl_02_same_plans_while_everything_changes(seed: int) -> None:
 def test_scl_02_same_plans_at_64_rows_and_1000_requests(seed: int) -> None:
     """The states of the load test itself, before and after buffers are released."""
     engine = loaded_engine(seed).engine
-    requests = engine._in_state(RequestState.QUEUED)
+    state = engine._snapshot(engine._in_state(RequestState.QUEUED))
     for released in (False, True):
-        assert_same(engine._snapshot(requests, released), engine._limits, engine._memory)
+        memory = engine._facts(released=released)
+        assert_same(replace(state, memory=memory), engine._limits, engine._memory)
 
 
 # The shortcuts of the memory model

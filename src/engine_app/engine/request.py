@@ -66,6 +66,8 @@ class Request:
         self.reservation: Handle = None
         self.prompt_done = 0
         self.generated = 0
+        self._shape: RowShape | None = None
+        self._waiting: WaitingRequest | None = None
 
     def __repr__(self) -> str:
         return f"<Request {self.id} {self.state.value}>"
@@ -76,7 +78,10 @@ class Request:
 
     @property
     def shape(self) -> RowShape:
-        return RowShape(self.prompt_tokens, self.request.max_output_tokens)
+        """Never changes, so it is made once. Every decision asks for it."""
+        if self._shape is None:
+            self._shape = RowShape(self.prompt_tokens, self.request.max_output_tokens)
+        return self._shape
 
     @property
     def usage(self) -> Usage:
@@ -135,15 +140,25 @@ class Request:
         return RowSpec(r.request_id, r.prompt, r.max_output_tokens, r.sampling, self._end_tokens)
 
     def as_waiting(self) -> WaitingRequest:
-        return WaitingRequest(
-            id=self.id,
-            client_id=self.request.client_id,
-            service_class=self.request.service_class,
-            shape=self.shape,
-            arrival=self.arrival,
-            expires_at=self.expires_at,
-            bypasses=self.bypasses,
-        )
+        """The same object as last time, unless something has changed."""
+        seen, service_class = self._waiting, self.request.service_class
+        if (
+            seen is None
+            or seen.bypasses != self.bypasses
+            or seen.service_class is not service_class
+            or seen.expires_at != self.expires_at
+            or seen.arrival != self.arrival
+        ):
+            seen = self._waiting = WaitingRequest(
+                id=self.id,
+                client_id=self.request.client_id,
+                service_class=service_class,
+                shape=self.shape,
+                arrival=self.arrival,
+                expires_at=self.expires_at,
+                bypasses=self.bypasses,
+            )
+        return seen
 
     def as_active(self) -> ActiveRow:
         return ActiveRow(self.id, self.shape, self.admitted, self.prompt_done, self.generated)
