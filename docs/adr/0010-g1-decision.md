@@ -80,7 +80,7 @@ The owner waived the rule that M2 waits for G1. The risk is that later work is b
 
 | Field | Value |
 | --- | --- |
-| Speed check: T, C | 2.42 s and 5.07 s, median of 3 runs on battery power. Not a gate result. See `bench/results/m1/raw/speed-check/` |
+| Speed check: T, C | 2.42 s and 5.07 s, median of 3 runs on battery power. Not a gate result. Repeat on mains power before choosing the gap. See `bench/results/m1/raw/speed-check/` |
 | Gap, pause and pairs used | |
 | Commit | |
 | Reports given to the gate | |
