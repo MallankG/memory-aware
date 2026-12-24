@@ -7,8 +7,13 @@ from importlib.resources import files
 
 from fastapi import FastAPI, Response
 
+from engine_app.ui.routes import HEADERS
+
 PREFIX = "/ui/controls"
-_TYPES = {"controls.js": "text/javascript", "controls.css": "text/css"}
+_TYPES = {
+    "controls.js": "text/javascript; charset=utf-8",
+    "controls.css": "text/css; charset=utf-8",
+}
 
 
 def register(app: FastAPI) -> None:
@@ -19,11 +24,7 @@ def register(app: FastAPI) -> None:
 
         @app.get(f"{PREFIX}/{name}")
         async def asset() -> Response:
-            return Response(
-                body,
-                media_type=kind,
-                headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache"},
-            )
+            return Response(body, headers={**HEADERS, "Content-Type": kind})
 
     for name, kind in _TYPES.items():
         serve(name, kind)

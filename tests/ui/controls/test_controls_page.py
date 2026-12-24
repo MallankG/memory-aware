@@ -1,4 +1,4 @@
-"""The controls of the status page, in a real browser and against a real engine.
+"""The controls in the real status page, in a real browser and against a real engine.
 
 The browser test needs Node.js and Playwright on the machine. The project does not depend on
 them, so it is skipped elsewhere. The other tests always run.
@@ -8,18 +8,16 @@ import asyncio
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
 from collections.abc import AsyncGenerator, Callable, Iterator, Sequence
-from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 
 import pytest
 import uvicorn
-from fastapi import Response
-from pydantic import TypeAdapter
 
 import engine_app.policy
 from engine_app.backends.fake.backend import FAKE_MODEL, FakeBackend
@@ -31,35 +29,15 @@ from engine_app.contracts.messages import Control, Queued, Reply, RequestEvent, 
 from engine_app.contracts.requests import Limits
 from engine_app.contracts.status import StatusReport
 from engine_app.engine import Engine, EngineRequest, LearningModel, Ledger
-from engine_app.gateway.deps import Context, Operator
 from engine_app.gateway.factory import create_app
-from engine_app.gateway.fake import OPERATOR_KEY, FakeAuthenticator, FakeRegistry
+from engine_app.gateway.fake import OPERATOR_KEY, FakeAuthenticator
+from engine_app.gateway.operator.registry import Registry
 from engine_app.memory import LayoutMemoryModel, ReservationLedger, synthetic_table
 from engine_app.platforms.common.system_clock import SystemClock
 from engine_app.platforms.fake.platform import FakePlatform
 
 ASSETS = files("engine_app.ui.controls")
 ODD_CLIENT = "<img src=x onerror=window.hacked=1>"
-# The policy a strict page would send. Nothing here may need inline code or other hosts.
-SECURITY_POLICY = "default-src 'self'"
-PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>Test</title>
-<meta name="viewport" content="width=device-width">
-<link rel="stylesheet" href="/ui/controls/controls.css">
-<script type="module" src="/test/page.js"></script><main></main></html>"""
-SCRIPT = f"""
-import {{ mountControls }} from "/ui/controls/controls.js";
-const request = (path, options) => fetch(path, {{
-  ...options, headers: {{ ...options.headers, Authorization: "Bearer {OPERATOR_KEY}" }},
-}});
-const status = async () => (await request("/api/status", {{}})).json();
-window.controls = mountControls(document.querySelector("main"), {{ request }});
-window.changeElsewhere = async (size) => request("/api/settings", {{ method: "PUT",
-  body: JSON.stringify({{ mode: "apply", generation: (await status()).generation,
-    budget_mib: {{ unified: size }} }}) }});
-window.resumeElsewhere = async () => request("/api/groups/1/resume", {{ method: "POST",
-  headers: {{ "If-Match": String((await status()).groups[0].version) }} }});
-await window.controls.refresh();
-"""
 
 
 def test_the_files_use_no_markup_from_data_and_no_other_host() -> None:
@@ -134,15 +112,6 @@ async def _answer[T](ask: Callable[[Callable[[T], None]], None]) -> T:
     return await answer
 
 
-class KnownRequests(FakeRegistry):
-    """Holds the requests that the test gave to the engine directly."""
-
-    def add(self, name: str) -> None:
-        record = self.open(Principal("client", ServiceClass.NORMAL), None, "fake")
-        self._records[name] = replace(record, id=name)
-        self.record(name, Queued(request_id=name, prompt_tokens=5))
-
-
 @pytest.fixture
 def node_modules() -> str:
     """The folder of global Node.js packages."""
@@ -155,50 +124,40 @@ def node_modules() -> str:
 
 
 @pytest.fixture
-def address() -> Iterator[str]:
-    worker, registry = ThreadedEngine(), KnownRequests(SystemClock())
-    names = ["running", "waiting-0", "waiting-1"]
-    for name in names:
-        output = 25_000 if name == "running" else 5
-        registry.add(name)
+def service() -> Iterator[tuple[str, list[str]]]:
+    """The address of the real page and routes, and the IDs of three requests."""
+    worker, registry = ThreadedEngine(), Registry(SystemClock())
+    ids = []
+    for output in (25_000, 5, 5):
+        record = registry.open(Principal(ODD_CLIENT, ServiceClass.NORMAL), None, "fake")
+        registry.record(record.id, Queued(request_id=record.id, prompt_tokens=500))
+        ids.append(record.id)
         worker.engine.submit(
-            EngineRequest(name, ODD_CLIENT, ServiceClass.NORMAL, (97,) * 500, output)
+            EngineRequest(record.id, ODD_CLIENT, ServiceClass.NORMAL, (97,) * 500, output)
         )
-    app = create_app(GatewayContext(FakeAuthenticator(), worker, registry, SystemClock(), port=0))
-
-    # Stand-ins for the status route and the page, which other packages own.
-    @app.get("/api/status")
-    async def status(context: Context, _: Operator) -> Response:
-        report = TypeAdapter(StatusReport).dump_json(await context.worker.status())
-        return Response(report, media_type="application/json")
-
-    @app.get("/test/page")
-    async def page() -> Response:
-        headers = {"Content-Security-Policy": SECURITY_POLICY}
-        return Response(PAGE, media_type="text/html", headers=headers)
-
-    @app.get("/test/page.js")
-    async def script() -> Response:
-        return Response(SCRIPT, media_type="text/javascript")
-
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
+    sock = socket.create_server(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    # The gateway only answers to the address it listens on.
+    app = create_app(
+        GatewayContext(FakeAuthenticator(), worker, registry, SystemClock(), port=port)
+    )
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=1))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        assert time.monotonic() < deadline, "the server did not start"
-        time.sleep(0.02)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    yield f"http://127.0.0.1:{port}"
+    yield f"http://127.0.0.1:{port}", ids
     server.should_exit = True
     thread.join(10)
+    sock.close()
     worker.engine.drain(0)
     worker.thread.join(10)
 
 
-def test_the_controls_work_in_a_browser(node_modules: str, address: str) -> None:
+def test_the_controls_work_in_the_real_page(
+    node_modules: str, service: tuple[str, list[str]]
+) -> None:
+    address, ids = service
     result = subprocess.run(
-        ["node", str(Path(__file__).with_name("browser.cjs")), address],
+        ["node", str(Path(__file__).with_name("browser.cjs")), address, OPERATOR_KEY, *ids],
         env={**os.environ, "NODE_PATH": node_modules},
         capture_output=True,
         text=True,

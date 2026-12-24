@@ -1,15 +1,17 @@
 // Live controls for the operator: memory budget, groups and the class of waiting requests.
 //
 //   import { mountControls } from "/ui/controls/controls.js";
-//   const controls = mountControls(element, { request });
+//   const controls = mountControls(section, { request });
 //   controls.update(status);   // with every answer of GET /api/status
+//   controls.clear();          // when the operator key is forgotten
+//
+// `section` has a heading that can take the focus. The part adds the rest below it.
 //
 // `request(path, options)` works like fetch and adds the operator key. This file never sees
 // the key. All values are written as text, never as HTML, because clients choose some of them.
 
 const MIB = 1024 * 1024;
 const CLASSES = ["interactive", "normal", "background"];
-let mounted = 0;
 
 function element(tag, properties = {}, ...children) {
   const node = Object.assign(document.createElement(tag), properties);
@@ -40,20 +42,34 @@ function keyedRows(body, items, key, create, onFocusLost) {
   }
 }
 
+function withRole(role, node) {
+  node.setAttribute("role", role);
+  return node;
+}
+
+// Roles, because the page turns rows into blocks in narrow windows, which hides the table.
 function table(caption, ...headings) {
-  const body = element("tbody");
-  const head = element("tr", {}, ...headings.map((t) => element("th", { scope: "col", textContent: t })));
+  const body = withRole("rowgroup", element("tbody"));
+  const names = headings.map((t) => withRole("columnheader", element("th", { scope: "col", textContent: t })));
+  const head = withRole("rowgroup", element("thead", {}, withRole("row", element("tr", {}, ...names))));
   const title = element("caption", { textContent: caption });
-  return [element("table", {}, title, element("thead", {}, head), body), body];
+  return [withRole("table", element("table", {}, title, head, body)), body];
+}
+
+// The page shows the label beside the value when a row is a block.
+function cell(label, ...children) {
+  const node = withRole("cell", element("td", {}, element("span", {}, ...children)));
+  node.dataset.label = label;
+  return node;
 }
 
 export function mountControls(root, { request, onChange = () => {} }) {
-  const id = `live-controls-${++mounted}`;
   let status = null;
   let previewed = null; // The budget and generation that a preview called safe.
   let busy = false;
+  let session = 0; // Answers from before clear() must not bring old values back.
 
-  const heading = element("h2", { textContent: "Live controls", id, tabIndex: -1 });
+  const heading = root.querySelector("h2, h3");
   const message = element("p", { className: "lc-message" });
   message.setAttribute("role", "status");
   const pools = element("div", { className: "lc-pools" });
@@ -61,15 +77,13 @@ export function mountControls(root, { request, onChange = () => {} }) {
   const apply = element("button", { type: "button", textContent: "Apply", disabled: true });
   const form = element("form", { noValidate: true }, pools, preview, " ", apply);
   const [groups, groupRows] = table("Groups", "Group", "Class", "Requests", "State", "Action");
-  const [queue, queueRows] = table("Waiting requests", "Request", "Client", "Class", "Action");
+  const [queue, queueRows] = table("Class of waiting requests", "Request", "Client", "Class", "Action");
   const note = element("p", {
     className: "lc-note",
     textContent: "A paused group keeps its memory and its place, so other work may still wait.",
   });
-  const section = element("section", { className: "live-controls" }, heading, message);
-  section.append(element("h3", { textContent: "Memory budget" }), form, groups, note, queue);
-  section.setAttribute("aria-labelledby", id);
-  root.append(section);
+  root.classList.add("live-controls");
+  root.append(message, form, groups, note, queue);
 
   function say(text, isError = false) {
     message.textContent = text;
@@ -80,18 +94,21 @@ export function mountControls(root, { request, onChange = () => {} }) {
   async function send(path, options, done) {
     if (busy) return;
     busy = true;
-    section.setAttribute("aria-busy", "true");
+    const mine = session;
+    root.setAttribute("aria-busy", "true");
     say("Waiting for the next step of the model.");
     try {
       const response = await request(path, options);
       const answer = await response.json().catch(() => ({}));
+      if (mine !== session) return;
       if (response.ok) done(answer);
       else refused(answer);
     } catch {
+      if (mine !== session) return;
       say("The service did not answer. Check the status before you try again.", true);
     } finally {
       busy = false;
-      section.removeAttribute("aria-busy");
+      root.removeAttribute("aria-busy");
     }
     await refresh().catch(() => {});
     onChange();
@@ -181,7 +198,7 @@ export function mountControls(root, { request, onChange = () => {} }) {
   // Groups
 
   function createGroup(first) {
-    const cells = Array.from({ length: 3 }, () => element("td"));
+    const cells = ["Class", "Requests", "State"].map((label) => cell(label));
     const button = element("button", { type: "button" });
     let group = first;
     button.addEventListener("click", () => {
@@ -191,13 +208,12 @@ export function mountControls(root, { request, onChange = () => {} }) {
         say(`Group ${group.id} is ${action === "pause" ? "paused" : "running again"}.`),
       );
     });
-    const name = element("th", { scope: "row", textContent: first.id });
-    const row = element("tr", {}, name, ...cells, element("td", {}, button));
+    const row = withRole("row", element("tr", {}, cell("Group", String(first.id)), ...cells, cell("", button)));
     row.show = (latest) => {
       group = latest;
-      cells[0].textContent = latest.service_class;
-      cells[1].textContent = latest.request_ids.join(", ");
-      cells[2].textContent = latest.paused ? "Paused" : "Running";
+      cells[0].firstChild.textContent = latest.service_class;
+      cells[1].firstChild.textContent = latest.request_ids.join(", ");
+      cells[2].firstChild.textContent = latest.paused ? "Paused" : "Running";
       button.textContent = latest.paused ? "Resume" : "Pause";
       button.setAttribute("aria-label", `${button.textContent} group ${latest.id}`);
     };
@@ -220,14 +236,8 @@ export function mountControls(root, { request, onChange = () => {} }) {
         say(`Request ${first.id} is now ${answer.service_class}.`);
       });
     });
-    const row = element(
-      "tr",
-      {},
-      element("th", { scope: "row", textContent: first.id }),
-      element("td", { textContent: first.client_id }),
-      element("td", {}, choice),
-      element("td", {}, button),
-    );
+    const cells = [cell("Request", first.id), cell("Client", first.client_id), cell("Class", choice), cell("", button)];
+    const row = withRole("row", element("tr", {}, ...cells));
     row.show = (latest) => {
       if (!touched) choice.value = latest.service_class;
     };
@@ -251,9 +261,19 @@ export function mountControls(root, { request, onChange = () => {} }) {
   }
 
   async function refresh() {
+    const mine = session;
     const response = await request("/api/status", {});
-    if (response.ok) update(await response.json());
+    const latest = response.ok ? await response.json() : null;
+    if (latest && mine === session) update(latest);
   }
 
-  return { update, refresh };
+  function clear() {
+    session += 1;
+    status = null;
+    forgetPreview();
+    for (const body of [pools, groupRows, queueRows]) body.replaceChildren();
+    say("");
+  }
+
+  return { update, refresh, clear };
 }

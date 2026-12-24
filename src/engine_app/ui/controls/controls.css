@@ -1,39 +1,41 @@
-/* Only inside .live-controls. Colors come from the page, so both themes work. */
-.live-controls table {
-  border-collapse: collapse;
-  margin-block: 1rem;
-  width: 100%;
+/* Only inside .live-controls. Colors, borders and tables come from the page. */
+.live-controls form {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.live-controls table,
+.live-controls .lc-note {
+  margin-block-start: 1rem;
 }
 .live-controls caption {
-  font-weight: bold;
+  /* In narrow windows the page turns tables into blocks, which leaves a caption no width. */
+  min-width: 12rem;
+  font-weight: 600;
   text-align: start;
-}
-.live-controls th,
-.live-controls td {
-  border-block-end: 1px solid;
-  overflow-wrap: anywhere;
-  padding: 0.3rem;
-  text-align: start;
-}
-/* Only names chosen by others may break inside a word. */
-.live-controls thead th,
-.live-controls button {
-  overflow-wrap: normal;
-}
-.live-controls button,
-.live-controls input,
-.live-controls select {
-  font: inherit;
-  min-height: 2rem;
 }
 .live-controls input {
-  width: 8em;
+  max-width: 10rem;
+}
+.live-controls select {
+  background: var(--panel);
+  border: 1px solid var(--control);
+  border-radius: 0.375rem;
+  color: inherit;
+  font: inherit;
+  padding: 0.4375rem 0.5rem;
+}
+.live-controls button:disabled {
+  border-style: dashed;
+  color: var(--quiet);
+  cursor: default;
 }
 .live-controls .lc-message {
   min-height: 1.5em;
 }
 .live-controls .lc-error {
-  border-inline-start: 0.3rem solid;
-  font-weight: bold;
+  border-inline-start: 0.3rem solid var(--bad);
+  color: var(--bad);
+  font-weight: 600;
   padding-inline-start: 0.5rem;
 }
