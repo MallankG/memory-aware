@@ -12,7 +12,7 @@ from typing import Any
 import psutil
 
 from engine_app.platforms.windows.processes import can_ask, stop_process
-from engine_app.platforms.windows.system import WindowsSystem
+from engine_app.platforms.windows.system import WindowsSystem, load
 
 NEW_CONSOLE, NEW_GROUP, NO_WINDOW = 0x10, 0x200, 0x08000000
 GRACE_S = 1.0
@@ -55,6 +55,10 @@ def try_it(system: WindowsSystem, program: str, flags: int) -> dict[str, Any]:
 
 
 def main() -> None:
+    if "--no-console" in sys.argv:
+        # Starting this program without a console is not enough: python.exe of a virtual
+        # environment then starts the real Python, which gets a new console.
+        assert load("kernel32").FreeConsole()
     system = WindowsSystem()
     bystander, _ = start(PLAIN, 0)
     neighbour, _ = start(PLAIN, NEW_GROUP)

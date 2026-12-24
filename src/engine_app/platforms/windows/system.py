@@ -206,24 +206,6 @@ class WindowsSystem:
     def close(self, handle: int) -> None:
         self._kernel.CloseHandle(handle)
 
-    def nvidia_gpu_count(self) -> int:
-        """0 if the driver is missing or does not answer."""
-        try:
-            nvml = load("nvml")
-        except OSError:
-            return 0
-        nvml.nvmlInit_v2.argtypes = nvml.nvmlShutdown.argtypes = []
-        nvml.nvmlDeviceGetCount_v2.argtypes = [ctypes.POINTER(ctypes.c_uint)]
-        for call in (nvml.nvmlInit_v2, nvml.nvmlShutdown, nvml.nvmlDeviceGetCount_v2):
-            call.restype = ctypes.c_int
-        if nvml.nvmlInit_v2() != 0:
-            return 0
-        try:
-            count = ctypes.c_uint()
-            return count.value if nvml.nvmlDeviceGetCount_v2(ctypes.byref(count)) == 0 else 0
-        finally:
-            nvml.nvmlShutdown()
-
     # Accounts and access lists
 
     def user_sid(self) -> str:

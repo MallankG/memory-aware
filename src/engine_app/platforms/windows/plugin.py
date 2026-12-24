@@ -6,7 +6,6 @@ from engine_app.contracts.backend import Availability
 from engine_app.contracts.platform import Platform, PlatformPlugin
 
 from .adapter import WindowsPlatform
-from .system import WindowsSystem
 
 _WINDOWS_11 = 22000
 
@@ -29,11 +28,12 @@ def probe() -> Availability:
     return check_support(sys.platform, platform.machine(), platform.version(), bits)
 
 
-def create() -> Platform:
-    # The contract does not tell the platform which backend will run. A machine with an NVIDIA
-    # GPU is assumed to use it. See the handoff note of WP-18.
-    system = WindowsSystem()
-    return WindowsPlatform(separate_gpu=system.nvidia_gpu_count() > 0, system=system)
+def create(*, separate_gpu: bool = False) -> Platform:
+    """Pass `separate_gpu=bool(backend.device_pools())`.
+
+    `PlatformPlugin.create` has no such argument yet. See docs/handoff/WP-18.md.
+    """
+    return WindowsPlatform(separate_gpu=separate_gpu)
 
 
 PLUGIN = PlatformPlugin(name="windows", probe=probe, create=create)

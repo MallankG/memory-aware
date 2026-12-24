@@ -16,7 +16,7 @@ from engine_app.contracts.platform import Platform
 from engine_app.platforms.fake.clock import FakeClock
 from engine_app.platforms.windows import system as layouts
 from engine_app.platforms.windows.adapter import WindowsPlatform
-from engine_app.platforms.windows.plugin import PLUGIN, check_support
+from engine_app.platforms.windows.plugin import PLUGIN, check_support, create
 from engine_app.platforms.windows.pressure import memory_events
 from engine_app.platforms.windows.system import MemoryStatus, WindowsSystem
 
@@ -215,10 +215,9 @@ class TestReadings:
     def test_plugin_works_here(self) -> None:
         found = PLUGIN.probe()
         assert found.ok, found.reason
-        platform = PLUGIN.create()
-        assert platform.read_memory().process_bytes
-        gpus = WindowsSystem().nvidia_gpu_count()
-        assert platform.pools()[0].id == (HOST if gpus else UNIFIED)
+        assert PLUGIN.create().read_memory().process_bytes
+        assert PLUGIN.create().pools()[0].id == UNIFIED
+        assert create(separate_gpu=True).pools()[0].id == HOST
 
     def test_figures_agree_with_psutil(self) -> None:
         """A wrong layout would give numbers that are far off."""

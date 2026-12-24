@@ -13,7 +13,7 @@ from platforms.windows.standin import StandInWindows
 from engine_app.platforms.windows.processes import can_ask, stop_process
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
-NO_WINDOW, DETACHED = 0x08000000, 0x8
+NO_WINDOW = 0x08000000
 
 
 @pytest.mark.parametrize(
@@ -89,12 +89,12 @@ def test_gone_process_is_fine() -> None:
     assert windows.breaks == []
 
 
-def session(flags: int, out: Path) -> dict[str, Any]:
+def session(out: Path, *arguments: str) -> dict[str, Any]:
     script = Path(__file__).with_name("console_session.py")
     with out.open("wb") as file:
         done = subprocess.run(
-            [sys.executable, str(script)],
-            creationflags=flags,
+            [sys.executable, str(script), *arguments],
+            creationflags=NO_WINDOW,
             stdin=subprocess.DEVNULL,
             stdout=file,
             stderr=subprocess.PIPE,
@@ -105,13 +105,14 @@ def session(flags: int, out: Path) -> dict[str, Any]:
     return found
 
 
+@pytest.fixture(scope="module")
+def seen(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """A console without a window, shared by the caller and its children."""
+    return session(tmp_path_factory.mktemp("console") / "out")
+
+
 @windows_only
 class TestConsole:
-    @pytest.fixture(scope="class")
-    def seen(self, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-        """A console without a window, shared by the caller and its children."""
-        return session(NO_WINDOW, tmp_path_factory.mktemp("console") / "out")
-
     def test_event_ends_a_leader_at_once(self, seen: dict[str, Any]) -> None:
         polite, default = seen["polite"], seen["default"]
         assert polite["can_ask"] and polite["code"] == 7 and polite["seconds"] < 1, polite
@@ -136,7 +137,7 @@ class TestConsole:
         assert seen["console"] and seen["others_alive"]
 
     def test_caller_without_a_console(self, tmp_path: Path) -> None:
-        seen = session(DETACHED, tmp_path / "out")
-        assert seen["console"] == 0 and seen["others_alive"]
+        found = session(tmp_path / "out", "--no-console")
+        assert found["console"] == 0 and found["others_alive"]
         for case in ("polite", "stubborn", "same_group"):
-            assert not seen[case]["can_ask"] and seen[case]["python_gone"], seen
+            assert not found[case]["can_ask"] and found[case]["python_gone"], found
