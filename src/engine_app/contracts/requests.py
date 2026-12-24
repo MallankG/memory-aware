@@ -39,10 +39,35 @@ class ModelRef:
     revision: str
 
 
+@dataclass(frozen=True, slots=True)
+class ModelProfile:
+    """What the catalog says about an alias. The chat API uses it for defaults and limits."""
+
+    max_output_tokens: int = 4096
+    """Highest reply limit a client may ask for."""
+    default_output_tokens: int = 1024
+    sampling: Sampling = Sampling()
+
+
 class Catalog(Protocol):
     def resolve(self, alias: str, backend: str) -> ModelRef:
         """Raise ApiError(MODEL_NOT_FOUND) unless a verified copy is installed."""
         ...
+
+    def profile(self, alias: str) -> ModelProfile:
+        """Raise ApiError(MODEL_NOT_FOUND) for an alias that is not in the catalog."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class IntakeLimits:
+    """What the service accepts before the scheduler sees a request. PRD section 9."""
+
+    body_bytes: int = 4 * 1024 * 1024
+    waiting_bodies: int = 8
+    tokenization_jobs: int = 2
+    stream_events: int = 64
+    stream_bytes: int = 256 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,4 +116,5 @@ class Settings:
     budget_mib: Mapping[str, int] | None = None
     """Budget per pool ID, or None for automatic."""
     limits: Limits = field(default_factory=Limits)
+    intake: IntakeLimits = field(default_factory=IntakeLimits)
     shutdown_grace_s: float = 15.0

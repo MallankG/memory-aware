@@ -45,6 +45,9 @@ class FakeAuthenticator:
             raise ApiError(ErrorCode.INVALID_KEY, "The key is missing or not valid.")
         return self.keys[token]
 
+    def is_active(self, client_id: str) -> bool:
+        return any(p.client_id == client_id for p in self.keys.values())
+
 
 class FakeWorkerClient:
     """Runs FakeWorker in this process. Waiting requests resume with release()."""

@@ -7,7 +7,7 @@ the Rust tokenizer directly. Encoding and decoding do not change it, so any thre
 from collections.abc import Sequence
 from typing import Any
 
-from engine_app.contracts.errors import BackendError
+from engine_app.contracts.errors import BackendError, PromptRejected
 from engine_app.contracts.requests import ChatMessage
 
 _INCOMPLETE = "\ufffd"
@@ -79,7 +79,7 @@ class MlxTokenizer:
             text = None
         if text is None:
             # Raised here without the cause, which may quote the messages.
-            raise BackendError("the model's chat template rejected the messages")
+            raise PromptRejected("the model's chat template rejected the messages")
         return list(self._rust.encode(text, add_special_tokens=False).ids)
 
     def detokenizer(self) -> MlxDetokenizer:

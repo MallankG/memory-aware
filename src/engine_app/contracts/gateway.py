@@ -1,13 +1,13 @@
 """Interfaces between parts of the gateway, so they can be built separately."""
 
-from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from .enums import ReasonCode, RequestState, ServiceClass, WorkerState
 from .messages import Control, Reply, RequestEvent, Submit
 from .platform import Clock
-from .requests import RequestId
+from .requests import IntakeLimits, ModelProfile, RequestId
 from .status import StatusReport
 
 
@@ -23,6 +23,13 @@ class Principal:
 class Authenticator(Protocol):
     def authenticate(self, token: str | None) -> Principal:
         """Raise ApiError(INVALID_KEY) unless the bearer token is valid now."""
+        ...
+
+    def is_active(self, client_id: str) -> bool:
+        """False once every key of this client is revoked.
+
+        The gateway asks regularly and cancels the work of clients that are not active.
+        """
         ...
 
 
@@ -100,3 +107,6 @@ class GatewayContext:
     registry: RequestRegistry
     clock: Clock
     port: int
+    profiles: Mapping[str, ModelProfile] = field(default_factory=dict)
+    """By loaded alias. An alias without an entry uses the ModelProfile defaults."""
+    intake: IntakeLimits = field(default_factory=IntakeLimits)

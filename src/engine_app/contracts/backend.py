@@ -77,7 +77,9 @@ class IncrementalDetokenizer(Protocol):
         """Return newly completed text, or "" while a character is unfinished."""
         ...
 
-    def finish(self) -> str: ...
+    def finish(self) -> str:
+        """Return held text. An unfinished character is dropped or becomes U+FFFD."""
+        ...
 
 
 class Tokenizer(Protocol):
@@ -85,7 +87,10 @@ class Tokenizer(Protocol):
     def end_token_ids(self) -> frozenset[int]: ...
 
     def render(self, messages: Sequence[ChatMessage]) -> list[int]:
-        """Apply the model's chat template, including the reply marker."""
+        """Apply the model's chat template, including the reply marker.
+
+        Raise PromptRejected if the template refuses the messages.
+        """
         ...
 
     def detokenizer(self) -> IncrementalDetokenizer: ...
