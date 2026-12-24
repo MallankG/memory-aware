@@ -6,7 +6,7 @@ import pytest
 
 from bench import runner
 from bench.builtin import BUILTIN
-from bench.calibration import KINDS, Size, calibrate, sizes
+from bench.calibration import sizes
 from bench.report import build, dump, load, markdown
 from bench.targets import SetupError, Spec, create
 from bench.trace import Trace
@@ -23,6 +23,7 @@ from engine_app.contracts.memory import (
     UncalibratedShape,
 )
 from engine_app.contracts.requests import Limits
+from engine_app.engine.calibration import KINDS, Size, calibrate
 from engine_app.memory import CalibrationTable
 
 EMPTY = CalibrationTable("test")

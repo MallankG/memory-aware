@@ -33,6 +33,7 @@ from engine_app.contracts.platform import (
 )
 from engine_app.contracts.requests import Limits, ModelRef
 from engine_app.engine import Engine, EngineClosed, EngineRequest, LearningModel, Ledger
+from engine_app.engine.calibration import warm_up
 from engine_app.memory import LayoutMemoryModel, ReservationLedger
 
 from ..calibration import describe
@@ -43,7 +44,6 @@ from ..target import (
     Setting,
     build_prompt,
     digest_prompts,
-    warm_up,
 )
 from ..timing import BenchClock, charged
 from ..trace import Trace, TraceRequest

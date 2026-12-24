@@ -36,10 +36,11 @@ from engine_app.contracts.memory import (
     UncalibratedShape,
 )
 from engine_app.contracts.requests import Limits, ModelRef
+from engine_app.engine.calibration import warm_up
 from engine_app.memory import LayoutMemoryModel
 
 from ..calibration import describe
-from ..target import Recorder, Schedule, Setting, build_prompt, digest_prompts, warm_up
+from ..target import Recorder, Schedule, Setting, build_prompt, digest_prompts
 from ..timing import BenchClock, charged
 from ..trace import Trace, TraceEvent, TraceRequest
 

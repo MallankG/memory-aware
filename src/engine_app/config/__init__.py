@@ -1,1 +1,1 @@
-"""Settings loading. Owned by WP-11."""
+"""Settings, private files and safe logs."""
