@@ -277,7 +277,10 @@ async def test_sec_02_a_foreign_request_looks_like_a_missing_one(
         )
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "request_not_found"
-        seen.append((response.content, response.headers.raw, round(seconds, 3)))
+        # Every response has a new ID. Apart from that, all three must be equal.
+        own = response.headers["X-Request-ID"].encode()
+        headers = [(name, value.replace(own, b"ID")) for name, value in response.headers.raw]
+        seen.append((response.content.replace(own, b"ID"), headers, round(seconds, 3)))
     assert seen[0] == seen[1] == seen[2]
     assert service.worker.canceled == []
     assert not service.registry.find(DEFAULT_KEYS["chat-key"], "theirs").state.is_final

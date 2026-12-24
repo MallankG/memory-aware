@@ -128,7 +128,7 @@ async def test_a_taken_port_is_reported_before_a_worker_starts() -> None:
 async def test_mem_06_a_bad_budget_ends_startup_with_the_allowed_range() -> None:
     app = service(budget_mib=100)
     async with asyncio.timeout(PATIENCE_S):
-        with pytest.raises(StartFailed, match="between 1,024 and 18,432 MiB"):
+        with pytest.raises(StartFailed, match="allowed range is 1,024 to 18,432 MiB"):
             await app.run()
 
 

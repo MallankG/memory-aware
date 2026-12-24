@@ -1,13 +1,14 @@
 """`python -m engine_app.worker`: one engine behind standard input and output."""
 
 import argparse
-import logging
+import logging.config
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from engine_app import discovery
+from engine_app.config.logs import log_config
 from engine_app.contracts.backend import BackendPlugin
 from engine_app.contracts.enums import WorkerState
 from engine_app.contracts.messages import Hello, State, encode
@@ -65,9 +66,7 @@ def serve(
 ) -> int:
     """Run until the gateway is done with this process."""
     source, sink = claim_pipes()
-    logging.basicConfig(
-        stream=sys.stderr, level=logging.WARNING, format="worker %(levelname)s %(message)s"
-    )
+    logging.config.dictConfig(log_config("warning"))
     try:
         platform = make_platform()
     except LookupError as error:
