@@ -16,6 +16,7 @@ from policy import reference
 from policy.policy_cases import MEMORY, PickyMemory, pool, snapshot, waiting
 from policy.test_policy_properties import cases
 
+import engine_app.policy
 from bench.load.states import loaded_engine
 from engine_app.backends.fake.memory_model import FakeMemoryModel
 from engine_app.contracts.codec import to_json
@@ -34,6 +35,7 @@ from engine_app.contracts.memory import (
 from engine_app.contracts.policy import (
     ActiveRow,
     GroupState,
+    Plan,
     PressureState,
     Snapshot,
     WaitingRequest,
@@ -171,6 +173,40 @@ def some_state(random: Random, facts: dict[str, PoolFacts]) -> Snapshot:
     )
 
 
+def next_state(random: Random, state: Snapshot, facts: dict[str, PoolFacts]) -> Snapshot:
+    """One step later. Most things stay as they are, so remembered answers are used again."""
+    requests, groups = list(state.waiting), list(state.groups)
+    match random.randrange(9):
+        case 0 if requests:
+            requests.pop(random.randrange(len(requests)))
+        case 1:
+            new = WaitingRequest("new", "c", random.choice(CLASSES), some_row(random), 50, 200.0, 0)
+            requests = [r for r in requests if r.id != "new"] + [new]
+        case 2 if requests:
+            at = random.randrange(len(requests))
+            requests[at] = replace(requests[at], bypasses=requests[at].bypasses + 1)
+        case 3 if groups:
+            at = random.randrange(len(groups))
+            groups[at] = replace(groups[at], paused=not groups[at].paused)
+        case 4 if groups:
+            at = random.randrange(len(groups))
+            rows = tuple(replace(row, prompt_done=9000) for row in groups[at].rows[1:])
+            groups[at] = replace(groups[at], rows=rows, last_dispatch=random.randrange(6))
+        case 5:
+            state = replace(state, pressure=PressureState(PressureLevel.NORMAL, "one"))
+        case 6:
+            state = replace(state, pressure=PressureState(random.choice(list(PressureLevel))))
+        case _:
+            pass
+    return replace(
+        state,
+        memory=facts,
+        waiting=tuple(requests),
+        groups=tuple(groups),
+        cycle_position=random.randrange(7),
+    )
+
+
 def corrected(random: Random, model: LayoutMemoryModel) -> LayoutMemoryModel:
     """As after a low estimate."""
     raised = tuple(replace(p, peak=p.peak + 50 * MIB) for p in model.calibration.points)
@@ -183,9 +219,13 @@ def test_scl_02_same_plans_while_everything_changes(seed: int) -> None:
     random = Random(seed)
     model, limits = some_model(random), some_limits(random)
     facts = some_facts(random, model)
-    for _ in range(6):
-        assert_same(some_state(random, facts), limits, model)
-        match random.randrange(5):
+    state = some_state(random, facts)
+    for _ in range(10):
+        if random.random() < 0.2:
+            state = some_state(random, facts)
+        state = next_state(random, state, facts)
+        assert_same(state, limits, model)
+        match random.randrange(8):
             case 0:
                 model = corrected(random, model)
             case 1:
@@ -208,6 +248,30 @@ def test_scl_02_same_plans_at_64_rows_and_1000_requests(seed: int) -> None:
     for released in (False, True):
         memory = engine._facts(released=released)
         assert_same(replace(state, memory=memory), engine._limits, engine._memory)
+
+
+class BothPolicies:
+    """Lets an engine use the fast policy, and stops it if the old one says something else."""
+
+    check_alone = staticmethod(engine_app.policy.check_alone)
+    update_pressure = staticmethod(engine_app.policy.update_pressure)
+    plans = 0
+
+    def decide(self, state: Snapshot, limits: Limits, memory: MemoryModel) -> Plan:
+        plan = engine_app.policy.decide(state, limits, memory)
+        assert plan == reference.decide(state, limits, memory)
+        self.plans += 1
+        return plan
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_scl_02_a_running_engine_gets_the_same_plans(seed: int) -> None:
+    """Requests come, start, end and are canceled, and measured memory corrects prices."""
+    policy = BothPolicies()
+    loaded = loaded_engine(seed, active=24, waiting=60, policy=policy, calm=True)
+    for _ in range(80):
+        loaded.tick()  # It fails if the engine stopped, as it does when a plan differs.
+    assert policy.plans >= 80
 
 
 # The shortcuts of the memory model
