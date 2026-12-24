@@ -44,7 +44,10 @@ def settings_text(settings: Mapping[str, Any]) -> str:
     for name, value in tables.items():
         head = f"[[{name}]]" if isinstance(value, list) else f"[{name}]"
         for table in value if isinstance(value, list) else [value]:
-            simple += [f"\n{head}", *(f"{k} = {json.dumps(v)}" for k, v in table.items())]
+            simple += [
+                f"\n{head}",
+                *(f"{json.dumps(k)} = {json.dumps(v)}" for k, v in table.items()),
+            ]
     return "\n".join(simple) + "\n"
 
 
@@ -106,6 +109,8 @@ class Installation:
         self._names: list[str] = []
         self.keys: list[str] = []
         """Every key that was created."""
+        self.extra: dict[str, str] = {}
+        """Variables for every command."""
         self.set_pressure("normal")
 
     def environment(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -120,7 +125,7 @@ class Installation:
             env[fake_engine.ROOT] = str(self.home)
         elif sys.platform == "darwin":
             env["ENGINE_PRESSURE_HELPER"] = str(self._helper())
-        return {**env, **(extra or {})}
+        return {**env, **self.extra, **(extra or {})}
 
     def _helper(self) -> Path:
         """Stands in for the macOS helper, so that pressure can be simulated without sudo."""
@@ -194,8 +199,8 @@ class Installation:
         self.keys.append((child.printed() if code == 0 else self.run("key", "reset-admin")).strip())
         return self.keys[-1]
 
-    def calibrate(self) -> str:
-        return self.run("calibrate", MODEL, timeout_s=CALIBRATE_S)
+    def calibrate(self, *options: str) -> str:
+        return self.run("calibrate", MODEL, *options, timeout_s=CALIBRATE_S)
 
     def close(self) -> None:
         for name in list(self._names):

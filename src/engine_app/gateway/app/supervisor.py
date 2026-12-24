@@ -104,11 +104,13 @@ class SupervisedWorker:
         timing: Supervision | None = None,
         victim_order: int = 0,
         applied: Callable[[Bytes], None] | None = None,
+        load_turn: asyncio.Lock | None = None,
     ) -> None:
         """`budget` is called before every Load, so a restart can get a different share.
 
         It returns bytes per pool, or None for automatic. See worker_command for `command`.
         `applied` hears of every budget that the worker accepted while running.
+        Workers with the same `load_turn` never load at the same time, also after a crash.
         """
         self.link = link
         self._model = model
@@ -118,6 +120,8 @@ class SupervisedWorker:
         self._command = command
         self._victim_order = victim_order
         self._applied = applied
+        self._load_turn = load_turn
+        self._has_turn = False
         self._starts = 0
         self._timing = timing or Supervision()
         self._stopping = asyncio.Event()
@@ -260,6 +264,39 @@ class SupervisedWorker:
 
     async def _run_once(self) -> _End:
         """One process, from start to end. Returns only when it has certainly ended."""
+        await self._take_turn()
+        try:
+            if self._stopping.is_set():
+                return _End(loaded=False)
+            return await self._run_process()
+        finally:
+            self._pass_turn()
+
+    async def _take_turn(self) -> None:
+        """Wait until no other worker loads, or until this one is stopped."""
+        turn = self._load_turn
+        if turn is None:
+            return
+        taking = asyncio.create_task(turn.acquire())
+        stopping = asyncio.create_task(self._stopping.wait())
+        try:
+            await asyncio.sleep(0)  # Enough to take a turn that is free.
+            if not taking.done():
+                self.link.show(WorkerState.STARTING, "Another model is loading first.")
+            await asyncio.wait({taking, stopping}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stopping.cancel()
+            # Not yet done means canceled below, so the turn stays with the others.
+            self._has_turn = taking.done()
+            taking.cancel()
+        self.link.show(WorkerState.STARTING)
+
+    def _pass_turn(self) -> None:
+        if self._has_turn and self._load_turn is not None:
+            self._has_turn = False
+            self._load_turn.release()
+
+    async def _run_process(self) -> _End:
         self._starts += 1
         self._protocol_problem = ""
         try:
@@ -325,6 +362,7 @@ class SupervisedWorker:
                     check_version(message)
                     self.link.receive(message)
                     if self.link.ready:
+                        self._pass_turn()
                         self._settle(None)
             except ProtocolError as error:
                 _log.error("the worker does not fit this gateway: %s", error)

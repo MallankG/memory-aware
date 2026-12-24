@@ -13,7 +13,13 @@ from engine_app.catalog import CatalogError, ModelCatalog, default_backend
 from engine_app.config.budget import MINIMUM_MIB, allowed_mib, budget_bytes
 from engine_app.config.errors import SettingsError
 from engine_app.config.logs import log_config
-from engine_app.config.settings import ModelChoice, load_models, load_settings, settings_path
+from engine_app.config.settings import (
+    ModelChoice,
+    has_budget,
+    load_models,
+    load_settings,
+    settings_path,
+)
 from engine_app.contracts.errors import ApiError
 from engine_app.contracts.memory import MIB, Bytes, PoolCapacity
 from engine_app.contracts.platform import Platform
@@ -63,7 +69,8 @@ class ModelSetup:
     profile: ModelProfile
     settings: Settings
     budgets: Bytes
-    """Pools of a GPU are missing, because only the worker may ask for them."""
+    """Of every pool if the user chose a budget. An automatic one leaves out a GPU, because the
+    worker then works out its own."""
 
 
 def platform(separate_gpu: bool = False) -> Platform:
@@ -92,16 +99,15 @@ def _settings_file(options: ServeOptions, here: Platform) -> Path:
 
 def model_setup(options: ServeOptions, here: Platform) -> ModelSetup:
     file = _settings_file(options, here)
-    pools = here.pools()
     try:
-        settings = load_settings(
-            file,
-            pools,
-            overrides=options.overrides,
-        )
-        budgets = budget_bytes(settings.budget_mib, pools)
+        chosen = load_models(file, overrides=options.overrides)[0]
         models = catalog(here)
-        model = models.resolve(settings.model, options.backend or default_backend())
+        model = models.resolve(chosen.alias, options.backend or default_backend())
+        # One number means the pool that holds the model, so a GPU must be known first.
+        asked = has_budget(file, overrides=options.overrides)
+        pools = machine_pools(model.backend) if asked else here.pools()
+        settings = load_settings(file, pools, overrides=options.overrides)
+        budgets = budget_bytes(settings.budget_mib, pools)
         return ModelSetup(model, models.profile(settings.model), settings, budgets)
     except (SettingsError, ApiError, CatalogError) as error:
         raise SetupProblem(str(error)) from None
@@ -116,16 +122,19 @@ class SharedSetup:
     settings: Settings
 
 
-def machine_pools(backend: str) -> tuple[PoolCapacity, ...]:
+def machine_pools(backend: str) -> Sequence[PoolCapacity]:
     """Every pool, also those of a GPU, before any worker uses them.
 
     Only the backend knows its GPU, so a short-lived process asks it. The gateway itself must
-    not load a model library.
+    not load a model library. That process has ended when this returns, so it holds no memory
+    when the first worker starts.
     """
     context = multiprocessing.get_context("spawn")
     try:
         with ProcessPoolExecutor(max_workers=1, mp_context=context) as child:
             return child.submit(_ask_pools, backend).result()
+    except SetupProblem:
+        raise
     except Exception as error:
         raise SetupProblem(
             f"The memory of this machine cannot be read ({type(error).__name__})."
@@ -133,7 +142,12 @@ def machine_pools(backend: str) -> tuple[PoolCapacity, ...]:
 
 
 def _ask_pools(backend: str) -> tuple[PoolCapacity, ...]:
-    library = discovery.backends()[backend].create()
+    plugin = discovery.backends().get(backend)
+    if plugin is None:
+        raise SetupProblem(f"There is no backend named {backend!r}.")
+    if not (available := plugin.probe()).ok:
+        raise SetupProblem(f"The {backend} backend cannot run here: {available.reason}.")
+    library = plugin.create()
     try:
         devices = tuple(library.device_pools())
     finally:

@@ -67,9 +67,23 @@ In every case the shares together fit both the old and the new budget at that mo
 - `model = "coder"` stays valid and starts one worker as before. A service with several models has `[[models]]` with `alias` and `weight`, the most important first. The file may have one of the two. A stronger source, such as an alias on the command line, replaces either.
 - `Settings` has one `model`, and it stays that way: it is the first. `load_models` returns the list, so the contract did not change.
 - The order decides who gives way first, not the weight. A small model can be the important one. The last model gets `victim_order` 0. There are at most five models, because `victim_order` has five values.
-- The gateway must know every pool before it can divide them. Only a backend knows its GPU, so a short-lived process asks it. The gateway itself still loads no model library.
 - The minimum of a model is its weight files, the safety margin and 256 MiB for a step, and never below 1,024 MiB, which every worker requires. If the minimums do not fit, the service refuses to start.
 - One model that cannot load does not stop the others. The service ends only if none can load.
+
+## Budgets beside a separate GPU
+
+`Load.budgets` must name the real pools, such as `gpu:0` and `host`, or be None. Only a backend knows its GPU, and the gateway must not create one.
+
+- Before any worker starts, a short-lived process creates the backend, asks for its pools and ends. It loads no model. This happens if the user chose a budget, and always with several models.
+- One number then means the pool that holds the model, as `config/budget.py` already says. A table names the pools itself.
+- One model with an automatic budget starts as before, without that process. The worker gets None and works out its own budget.
+- Not chosen: letting the first worker report its pools. Several models need their shares before the first worker starts, and a wrong budget would be refused only after a process had started. The price is the time of one more process, which loads the model library.
+
+## One load at a time
+
+Loading needs the most memory of a device at once. The workers of a service share one turn, held from before a process starts until its model is ready or the process has ended. It counts for every start, so two models that crash together also come back one after another. A model that waits shows as starting, and it can be stopped while it waits.
+
+This also applies to shared memory, because the gateway cannot see which devices two models share. The price is a longer start: the times add up. A model that hangs while loading delays the others until its load time runs out.
 
 ## Group numbers
 

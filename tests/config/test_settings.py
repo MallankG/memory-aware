@@ -13,6 +13,7 @@ from engine_app.config.settings import (
     ENV_PREFIX,
     KEYS,
     ModelChoice,
+    has_budget,
     load_models,
     load_settings,
     save_settings,
@@ -391,3 +392,11 @@ def test_the_list_of_models_is_not_saved(platform: PrivatePlatform) -> None:
     with pytest.raises(SettingsError, match="only be changed in"):
         save_settings(platform, path, {"models": [{"alias": "x"}]}, POOLS)
     assert path.read_text() == SEVERAL
+
+
+def test_whether_a_budget_was_chosen_is_known_without_the_pools(platform: PrivatePlatform) -> None:
+    table = write(platform, '[budget]\n"gpu:0" = 4000\n')
+    assert has_budget(table, environ={})
+    assert not has_budget(table, environ={}, overrides={"budget": "auto"})
+    for text, expected in (("", False), ('budget = "auto"', False), ("budget = 4000", True)):
+        assert has_budget(write(platform, text), environ={}) is expected

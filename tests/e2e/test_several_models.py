@@ -2,12 +2,13 @@
 
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from e2e.clients import Json
-from e2e.fake_engine import ALIAS, OTHER_ALIAS
+from e2e.fake_engine import ALIAS, GPU, LOADS, OTHER_ALIAS
 from e2e.service import (
     LONG_TASK,
     REPLY_S,
@@ -156,3 +157,62 @@ def test_an_alias_on_the_command_line_serves_only_that_model(
     service: Service = start({"models": MODELS}, alias=alias)
     report = service.status(operator)
     assert report["workers"] == [] and report["model"] == alias
+
+
+# A machine with a separate GPU
+
+
+@pytest.fixture(scope="module")
+def gpu_machine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Installation]:
+    installation = Installation(tmp_path_factory.mktemp("gpu"))
+    installation.extra = {GPU: "1"}
+    try:
+        installation.calibrate("--budget", "8000")
+        yield installation
+    finally:
+        installation.close()
+
+
+def test_mem_06_one_number_is_the_budget_of_the_gpu(gpu_machine: Installation) -> None:
+    operator, key = gpu_machine.operator_key(), gpu_machine.create_key("normal")
+    service = Service(gpu_machine, None, "--budget", "6000")
+    try:
+        service.wait_ready()
+        assert service.stream(key, "hello", 8).wait_end(REPLY_S).complete
+        budgets = {pool["id"]: pool["budget"] for pool in service.status(operator)["pools"]}
+        assert budgets["gpu:0"] == 6_000 * MIB, "not the budget of system memory"
+        assert "unified" not in budgets
+    finally:
+        service.close()
+    code, child = gpu_machine.attempt("serve", ALIAS, "--budget", "24000", timeout_s=START_S)
+    assert code == 2 and "for pool 'gpu:0'" in child.output()
+
+
+def test_scl_01_two_models_divide_a_gpu_and_never_load_at_once(
+    gpu_machine: Installation,
+) -> None:
+    operator, key = gpu_machine.operator_key(), gpu_machine.create_key("normal")
+    loads = gpu_machine.home / LOADS
+    loads.unlink(missing_ok=True)
+    settings = {"budget": {"gpu:0": 8_000, "host": 3_000}, "models": MODELS, "shutdown_grace_s": 1}
+    service = Service(gpu_machine, settings, alias=None, step_s=0.02)
+    try:
+        service.wait_ready()
+        service.wait_status(operator, all_ready, "two ready models", START_S)
+        watch = Watch(service, operator)
+        for process in service.workers():
+            process.kill()
+        service.wait_status(operator, lambda r: not all_ready(r), "the loss", START_S)
+        service.wait_status(operator, all_ready, "both models again", START_S)
+        for alias in (ALIAS, OTHER_ALIAS):
+            assert service.stream(key, "hello", 8, model=alias).wait_end(REPLY_S).complete
+        for report in watch.stop():
+            for pool, budget in (("gpu:0", 8_000), ("host", 3_000)):
+                shares = [worker["share"].get(pool, 0) for worker in report["workers"]]
+                assert sum(shares) <= budget * MIB
+    finally:
+        service.close()
+    lines = loads.read_text().splitlines()
+    assert len(lines) == 8, "two models, loaded twice"
+    for start_line, end_line in zip(lines[::2], lines[1::2], strict=True):
+        assert start_line.replace("start", "end") == end_line, "one load ends before the next"

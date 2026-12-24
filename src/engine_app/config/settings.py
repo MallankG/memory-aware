@@ -105,6 +105,16 @@ def load_models(
     return _models(_values(path, environ, overrides))
 
 
+def has_budget(
+    path: Path,
+    *,
+    environ: Mapping[str, str] = os.environ,
+    overrides: Mapping[str, object] | None = None,
+) -> bool:
+    """Whether the user chose a budget. Checking it needs the memory pools, but this does not."""
+    return bool(_values(path, environ, overrides).get("budget", "auto") != "auto")
+
+
 def _values(
     path: Path, environ: Mapping[str, str], overrides: Mapping[str, object] | None
 ) -> Layer:

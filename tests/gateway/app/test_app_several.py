@@ -179,3 +179,24 @@ async def test_a_new_share_is_used_after_a_restart(monkeypatch: pytest.MonkeyPat
         await eventually(lambda: worker.restarts == 1 and worker.state is WorkerState.READY)
         assert (await worker.status()).pools[0].budget == 2_000 * MIB
         assert two.shared.client.restarts == 1
+
+
+async def test_a_model_that_waits_for_its_turn_can_be_stopped() -> None:
+    """The first one loads for a minute, so the second must not have started a process."""
+    two = Two(child="slow-to-load")
+    async with running(two):
+        big, small = two.worker("big"), two.worker("small")
+        await eventually(lambda: big.pid is not None)
+        await eventually(lambda: "Another model" in small.link.reason)
+        assert (big.starts, small.starts) == (1, 0) and small.pid is None
+        async with asyncio.timeout(PATIENCE_S):
+            await two.shared.registry.stop("small", 0)
+        assert small.ended and big.pid is not None
+
+
+async def test_a_model_that_fails_to_load_gives_its_turn_to_the_next() -> None:
+    two = Two(child="broken")
+    async with asyncio.timeout(PATIENCE_S):
+        with pytest.raises(StartFailed):
+            await two.service.run()
+    assert [worker.starts for worker in two.shared._workers.values()] == [1, 1]

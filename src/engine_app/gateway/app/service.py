@@ -99,6 +99,9 @@ class Service:
         self._clock = clock
         self._authenticator = authenticator
 
+        # Loading needs the most memory, and workers may share a GPU.
+        load_turn = asyncio.Lock()
+
         def supervise(
             one: ModelRef,
             budget: Callable[[], Bytes | None],
@@ -118,6 +121,7 @@ class Service:
                 timing=supervision,
                 victim_order=victim_order,
                 applied=applied,
+                load_turn=load_turn,
             )
 
         self.workers: Workers
