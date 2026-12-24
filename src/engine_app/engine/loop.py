@@ -1,8 +1,8 @@
 """The decision loop.
 
 One thread calls load() and then run(), or tick() repeatedly. Only that thread touches the
-backend. Other threads may call submit, cancel, drain, pressure and request_status, which
-leave a note for the loop.
+backend. Other threads may call submit, cancel, drain, pressure, control and request_status,
+which leave a note for the loop.
 """
 
 import logging
@@ -45,11 +45,13 @@ from engine_app.contracts.memory import (
 )
 from engine_app.contracts.messages import (
     Admitted,
+    Control,
     Delta,
     Failed,
     Finished,
     Queued,
     Ready,
+    Reply,
     State,
     ToGateway,
 )
@@ -58,6 +60,7 @@ from engine_app.contracts.policy import Admission, Dispatch, GroupState, Plan, P
 from engine_app.contracts.requests import Limits, ModelRef, RequestId
 from engine_app.contracts.status import GroupStatus, RequestStatus, StatusReport
 
+from . import controls
 from .interfaces import MemoryFactory
 from .request import EngineRequest, Request
 from .watch import MemoryWatch
@@ -202,6 +205,11 @@ class Engine:
         if not self._post(lambda: reply(self.report())):
             reply(self.report())
 
+    def control(self, command: Control, reply: Callable[[Reply], None]) -> None:
+        """Carry out a live control at the next step boundary, then call `reply` once."""
+        if not self._post(lambda: controls.answer(self, command, reply)):
+            controls.answer(self, command, reply)
+
     def _post(self, command: Callable[[], None]) -> bool:
         with self._lock:
             if self._closed:
@@ -338,8 +346,11 @@ class Engine:
     def _tick(self) -> float | None:
         self._wake.clear()
         with self._lock:
-            inbox, self._inbox = self._inbox, []
-        for command in inbox:
+            arrived = len(self._inbox)
+        for _ in range(arrived):
+            # One at a time. If a command fails, _shut still has to see those behind it.
+            with self._lock:
+                command = self._inbox.pop(0)
             command()
         if self._drained():
             self.close()

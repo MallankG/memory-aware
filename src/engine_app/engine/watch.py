@@ -1,6 +1,7 @@
 """Memory and pressure as the engine sees them. Used only on the device thread."""
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 
 from engine_app.contracts.backend import BackendMemory, ModelBackend, ModelInfo
 from engine_app.contracts.enums import PressureLevel
@@ -46,6 +47,15 @@ class MemoryWatch:
         if {pool.id for pool in found} != set(budgets):
             raise ValueError("every memory pool needs exactly one budget")
         return tuple(Pool(p.id, p.kind, p.total, budgets[p.id]) for p in found)
+
+    @property
+    def pools(self) -> tuple[Pool, ...]:
+        """Pools whose budget may change. The cells of a model are fixed when it loads."""
+        return self._pools
+
+    def set_budgets(self, budgets: Bytes) -> None:
+        """Use new budgets from the next check on. Pools that are not named keep theirs."""
+        self._pools = tuple(replace(p, budget=budgets.get(p.id, p.budget)) for p in self._pools)
 
     def start(self, info: ModelInfo) -> None:
         """Record the idle baseline. Call right after the model is loaded."""
