@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs as root after the files were copied.
+set -eu
+mkdir -p /usr/local/bin
+ln -sfn ../lib/memory-aware-engine/bin/engine /usr/local/bin/engine

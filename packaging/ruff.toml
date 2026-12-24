@@ -1,0 +1,5 @@
+extend = "../pyproject.toml"
+
+[lint]
+# These scripts run fixed build tools with fixed arguments.
+extend-ignore = ["S603", "S607"]
