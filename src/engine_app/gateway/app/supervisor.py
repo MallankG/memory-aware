@@ -1,0 +1,295 @@
+"""Starts the worker process, watches it, restarts it and stops it."""
+
+import asyncio
+import logging
+import subprocess
+import sys
+from asyncio.subprocess import PIPE, Process
+from collections.abc import Awaitable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from engine_app.contracts.enums import WorkerState
+from engine_app.contracts.errors import ProtocolError
+from engine_app.contracts.messages import (
+    FrameReader,
+    Hello,
+    Load,
+    ToWorker,
+    check_version,
+    decode_for_gateway,
+    encode,
+)
+from engine_app.contracts.platform import Clock
+from engine_app.worker.protocol import EXIT_PROTOCOL, EXIT_REFUSED
+
+from .link import WorkerLink
+
+_log = logging.getLogger(__name__)
+CHECK_S = 1.0
+PROBE_S = 5.0
+EXIT_WAIT_S = 5.0
+
+
+@dataclass(frozen=True, slots=True)
+class Supervision:
+    """When to give up on a worker, in seconds. Too patient is better than too strict."""
+
+    silence_s: float = 60.0
+    """No message at all, not even a heartbeat, from a loaded worker."""
+    engine_s: float = 300.0
+    """The process is alive, but its engine thread does not answer. One step may be slow."""
+    load_s: float = 900.0
+    """Until ready. Heartbeats do not count here, because loading may hold them up."""
+    first_backoff_s: float = 1.0
+    longest_backoff_s: float = 60.0
+    stable_s: float = 60.0
+    """After this long without a failure, the next restart is quick again."""
+    load_attempts: int = 5
+    """Stop trying after this many starts in a row that never became ready."""
+    drain_margin_s: float = 10.0
+    """Extra time after the grace period, because a step cannot be interrupted."""
+
+
+class WorkerFailed(Exception):
+    """The model cannot be served. The message is safe to show."""
+
+
+@dataclass(frozen=True, slots=True)
+class _End:
+    loaded: bool
+    lived_s: float = 0.0
+    """Time since it became ready."""
+    permanent: bool = False
+
+
+def worker_command(platform: str | None = None) -> tuple[str, ...]:
+    """The default lets the worker find the platform. "fake" has to be asked for."""
+    command = (sys.executable, "-m", "engine_app.worker")
+    return command if platform is None else (*command, "--platform", platform)
+
+
+class Supervisor:
+    def __init__(
+        self,
+        link: WorkerLink,
+        load: Load,
+        clock: Clock,
+        command: Sequence[str],
+        timing: Supervision | None = None,
+    ) -> None:
+        self._link = link
+        self._load = load
+        self._clock = clock
+        self._command = command
+        self._timing = timing or Supervision()
+        self._stopping = asyncio.Event()
+        self._process: Process | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._started: asyncio.Future[str | None] | None = None
+        """None once a worker was ready, or the reason why none ever will be."""
+        self._protocol_problem = ""
+
+    @property
+    def pid(self) -> int | None:
+        return self._process.pid if self._process is not None else None
+
+    def start(self) -> None:
+        self._started = asyncio.get_running_loop().create_future()
+        self._task = asyncio.create_task(self._run(), name="supervisor")
+
+    async def wait_started(self) -> None:
+        """Until the model is ready for the first time. Raise WorkerFailed if it never will."""
+        assert self._started is not None
+        if (problem := await asyncio.shield(self._started)) is not None:
+            raise WorkerFailed(problem)
+
+    async def stop(self, grace_s: float) -> None:
+        """Let running work finish for `grace_s`, then end the process. Safe to call twice."""
+        self._stopping.set()
+        self._link.drain(grace_s)
+        if self._task is None:
+            return
+        if not await self._within(asyncio.shield(self._task), grace_s + self._margin(grace_s)):
+            _log.warning("the worker did not stop in time")
+            self.kill()
+        await self._task
+
+    def kill(self) -> None:
+        """End the process now. There is no milder way left: draining was the polite request."""
+        if self._process is not None and self._process.returncode is None:
+            try:
+                self._process.kill()
+            except ProcessLookupError:
+                return  # It ended just now.
+
+    def _margin(self, grace_s: float) -> float:
+        return self._timing.drain_margin_s if grace_s > 0 else CHECK_S
+
+    # Restarting
+
+    async def _run(self) -> None:
+        try:
+            problem = await self._keep_alive()
+        except Exception as error:
+            _log.error("the supervisor failed: %s", type(error).__name__)
+            problem = "The model process cannot be supervised."
+            self._link.show(WorkerState.FAILED, problem)
+        self._settle(problem)
+
+    async def _keep_alive(self) -> str:
+        """Return why there is no worker any more."""
+        timing = self._timing
+        delay, failed_loads = timing.first_backoff_s, 0
+        while not self._stopping.is_set():
+            self._link.show(WorkerState.STARTING)
+            end = await self._run_once()
+            if self._stopping.is_set():
+                break
+            failed_loads = 0 if end.loaded else failed_loads + 1
+            if end.lived_s >= timing.stable_s:
+                delay = timing.first_backoff_s
+            if end.permanent or failed_loads >= timing.load_attempts:
+                reason = self._link.reason or self._protocol_problem
+                reason = reason or "The model process stops every time it starts."
+                self._link.show(WorkerState.FAILED, reason)
+                _log.error("the worker is not started again: %s", reason)
+                return reason
+            _log.warning("the worker stopped, starting again in %.0f s", delay)
+            self._link.show(WorkerState.FAILED, "The model process stopped and will restart.")
+            await self._within(self._stopping.wait(), delay)
+            delay = min(delay * 2, timing.longest_backoff_s)
+        return "The service was stopped."
+
+    async def _run_once(self) -> _End:
+        """One process, from start to end."""
+        self._protocol_problem = ""
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *self._command, stdin=PIPE, stdout=PIPE, **_own_group()
+            )
+        except OSError as error:
+            _log.error("the worker cannot be started: %s", type(error).__name__)
+            return _End(loaded=False)
+        self._process = process
+        watch = _Watch()
+        watchdog: asyncio.Task[None] | None = None
+        try:
+            if self._stopping.is_set():  # Before the link could tell it to drain.
+                self.kill()
+            stdin = process.stdin
+            assert stdin is not None
+
+            def send(message: ToWorker) -> None:
+                stdin.write(encode(message))
+
+            self._link.attach(send)
+            send(Hello())
+            send(self._load)
+            watchdog = asyncio.create_task(self._watch(watch), name="watchdog")
+            await self._read(process)
+        finally:
+            if watchdog is not None:
+                watchdog.cancel()
+            loaded = self._link.ready
+            self._link.detach()
+            code = await self._reap(process)
+            self._process = None
+        if code == EXIT_PROTOCOL and not self._protocol_problem:
+            self._protocol_problem = "The model process does not fit this service."
+        permanent = not loaded and (code == EXIT_REFUSED or bool(self._protocol_problem))
+        return _End(loaded, watch.ready_s, permanent)
+
+    async def _read(self, process: Process) -> None:
+        """Pass on messages until the pipe closes, which is when the process has ended."""
+        frames = FrameReader()
+        assert process.stdout is not None
+        while data := await process.stdout.read(65536):
+            if self._protocol_problem:
+                continue  # Only empties the pipe, so that the process can end.
+            try:
+                for body in frames.feed(data):
+                    message = decode_for_gateway(body)
+                    check_version(message)
+                    self._link.receive(message)
+                    if self._link.ready:
+                        self._settle(None)
+            except ProtocolError as error:
+                _log.error("the worker does not fit this gateway: %s", error)
+                self._protocol_problem = f"The model process does not fit this service: {error}."
+                self.kill()
+
+    async def _reap(self, process: Process) -> int:
+        if process.stdin is not None:
+            process.stdin.close()
+        if not await self._within(process.wait(), EXIT_WAIT_S):
+            self.kill()
+        return await process.wait()
+
+    def _settle(self, problem: str | None) -> None:
+        if self._started is not None and not self._started.done():
+            self._started.set_result(problem)
+
+    # Watching
+
+    async def _watch(self, watch: "_Watch") -> None:
+        """Kill a worker that is stuck.
+
+        Time is counted in checks, not read from a clock. A computer that slept, or a gateway
+        that was busy itself, then does not look like a silent worker.
+        """
+        link, timing = self._link, self._timing
+        while True:
+            await self._clock.sleep(CHECK_S)
+            if not link.ready:
+                watch.loading_s += CHECK_S
+                if watch.loading_s > timing.load_s:
+                    self._give_up_on("did not finish loading")
+                    return
+                continue
+            watch.ready_s += CHECK_S
+            watch.quiet_s = 0.0 if link.heard else watch.quiet_s + CHECK_S
+            link.heard = False
+            if link.probe is not None and link.probe is watch.probe:
+                watch.probe_s += CHECK_S
+            else:
+                watch.probe, watch.probe_s = link.probe, 0.0
+                if link.probe is None and watch.ready_s % PROBE_S < CHECK_S:
+                    watch.probe = link.ask_status()
+            if watch.quiet_s > timing.silence_s:
+                self._give_up_on("went silent")
+                return
+            if watch.probe_s > timing.engine_s:
+                self._give_up_on("is stuck in one step")
+                return
+
+    def _give_up_on(self, why: str) -> None:
+        _log.error("the worker %s and is stopped", why)
+        self.kill()
+
+    async def _within(self, work: Awaitable[Any], seconds: float) -> bool:
+        """Wait for `work`, but not longer. On a timeout it is canceled."""
+        task = asyncio.ensure_future(work)
+        timer = asyncio.ensure_future(self._clock.sleep(seconds))
+        try:
+            await asyncio.wait({task, timer}, return_when=asyncio.FIRST_COMPLETED)
+            return task.done()
+        finally:
+            timer.cancel()
+            task.cancel()
+
+
+@dataclass(slots=True)
+class _Watch:
+    loading_s: float = 0.0
+    ready_s: float = 0.0
+    quiet_s: float = 0.0
+    probe: object = None
+    probe_s: float = 0.0
+
+
+def _own_group() -> dict[str, Any]:
+    """Keep Ctrl+C in the terminal away from the worker. The gateway decides when it stops."""
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"process_group": 0}
