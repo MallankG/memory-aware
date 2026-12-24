@@ -99,7 +99,7 @@ class Exchange(Response):
         self._intake = intake
         self._caller = caller
         self._name = name
-        self._headers = headers
+        self._request_headers = headers
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         slot: Slot | None = None
@@ -113,12 +113,12 @@ class Exchange(Response):
 
         try:
             _check_state(self._context.worker.state)
-            public_id = requested_id(self._headers.getlist("x-request-id"))
+            public_id = requested_id(self._request_headers.getlist("x-request-id"))
             service_class = effective_class(
-                self._caller.service_class, self._headers.get("x-request-priority")
+                self._caller.service_class, self._request_headers.get("x-request-priority")
             )
             limits = self._context.intake
-            check_declared_size(self._headers, limits.body_bytes)
+            check_declared_size(self._request_headers, limits.body_bytes)
             slot = self._intake.enter(limits)
             body = await read_body(receive, limits.body_bytes, self._context.clock)
             # The state may have changed while the body arrived.
@@ -140,7 +140,7 @@ class Exchange(Response):
             )
             run = _Run(self._context, submit, slot)
             if chat.stream:
-                events = self._headers.get("x-queue-events") == "1"
+                events = self._request_headers.get("x-queue-events") == "1"
                 await _Stream(run, chat, self._name, events).serve(receive, tracked_send)
                 return
             reply = await _complete(run, chat, self._name, receive)
