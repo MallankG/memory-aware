@@ -121,7 +121,7 @@ def test_a_drain_during_loading_does_not_wait_for_the_model(start: Start) -> Non
 
 
 def test_prs_04_a_lost_device_fails_every_request_and_ends_the_process(start: Start) -> None:
-    child, peer = start("loses-device")
+    child, peer = start("loses-device-under-load")
     peer.load()
     for number in range(4):
         peer.send(submit(f"r{number}", tokens=500, text="zebra-marker"))
