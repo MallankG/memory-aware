@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
+import psutil
 import pytest
 from worker.test_worker_setup import model_in, table_for
 
@@ -124,8 +125,12 @@ def test_a_chosen_budget_holds_for_the_gpu_or_is_refused(gpu: None) -> None:
         measure(MeasureJob(MODEL, {UNIFIED: 4096 * MIB}, ONE))
 
 
-def test_a_tiny_gguf_model_is_measured_and_then_served(tmp_path: Path) -> None:
+def test_a_tiny_gguf_model_is_measured_and_then_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pytest.importorskip("llama_cpp", reason="llama-cpp-python is not installed")
+    # One compute thread. More are many times slower when other tests run beside this one.
+    monkeypatch.setattr(psutil, "cpu_count", lambda logical=True: 1)
     from backends.llamacpp.tiny_gguf import write_gguf
 
     model = ModelRef("tiny", "llamacpp", write_gguf(tmp_path / "tiny.gguf"), "0")
