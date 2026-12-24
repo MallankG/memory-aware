@@ -7,7 +7,7 @@ import math
 import random
 import struct
 from array import array
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,14 @@ def byte_letters() -> list[str]:
     return [chr(byte) if byte in plain else chr(next(extra)) for byte in range(256)]
 
 
-def write_gguf(path: Path, template: str | None = TEMPLATE, **changes: Any) -> Path:
+def write_gguf(
+    path: Path,
+    template: str | None = TEMPLATE,
+    silent: Collection[int] = (),
+    seed: int = 11,
+    **changes: Any,
+) -> Path:
+    """`silent` lists tokens that a greedy reply never contains."""
     config = {**CONFIG, **{k.replace("__", "."): v for k, v in changes.items()}}
     tokens = [*byte_letters(), *SPECIAL]
     fields: dict[str, Any] = {
@@ -52,7 +59,7 @@ def write_gguf(path: Path, template: str | None = TEMPLATE, **changes: Any) -> P
     }
     if template is not None:
         fields["tokenizer.chat_template"] = template
-    tensors = _tensors(config, len(tokens))
+    tensors = _tensors(config, len(tokens), silent, seed)
 
     header = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(fields))
     header += b"".join(_text(name) + _value(value) for name, value in fields.items())
@@ -65,7 +72,9 @@ def write_gguf(path: Path, template: str | None = TEMPLATE, **changes: Any) -> P
     return path
 
 
-def _tensors(config: Mapping[str, Any], vocabulary: int) -> dict[str, tuple[list[int], bytes]]:
+def _tensors(
+    config: Mapping[str, Any], vocabulary: int, silent: Collection[int], seed: int
+) -> dict[str, tuple[list[int], bytes]]:
     width, heads = config["embedding_length"], config["attention.head_count"]
     small = width // heads * config["attention.head_count_kv"]
     inner = config["feed_forward_length"]
@@ -89,13 +98,18 @@ def _tensors(config: Mapping[str, Any], vocabulary: int) -> dict[str, tuple[list
                 "ffn_down.weight": [inner, width],
             }.items()
         }
-    source = random.Random(11)
+    source = random.Random(seed)
 
     def data(name: str, size: int) -> bytes:
         if "norm" in name:
             return array("f", [1.0] * size).tobytes()
         # Large enough that every reply differs, so mixed-up rows cannot go unnoticed.
-        return array("f", [source.gauss(0, 0.15) for _ in range(size)]).tobytes()
+        values = array("f", [source.gauss(0, 0.15) for _ in range(size)])
+        if name == "output.weight":
+            for token in silent:
+                # Its score is then 0, and that of the best other token is far above.
+                values[token * width : (token + 1) * width] = array("f", bytes(4 * width))
+        return values.tobytes()
 
     return {name: (shape, data(name, math.prod(shape))) for name, shape in shapes.items()}
 
