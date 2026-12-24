@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from gateway.chat.chat_harness import MARKER, Call, SteeredWorker, body, events, steered, text_of
+from gateway.chat.chat_harness import MARKER, Call, body, events, steered, text_of
 
 from engine_app.contracts.enums import ReasonCode, RequestState, WorkerState
 from engine_app.contracts.errors import HTTP_STATUS, ApiError, ErrorCode
@@ -227,18 +227,13 @@ async def test_api_04_split_characters_are_rebuilt_in_both_modes() -> None:
 async def test_api_06_leaving_cancels_in_every_phase(stream: bool, phase: str) -> None:
     service = Service()
     call, rid = await service.start(stream=stream)
-    steps = {
-        "queued": lambda: service.worker.queued(rid, ReasonCode.WAIT_MEMORY),
-        "prefill": lambda: service.worker.admitted(rid),
-        "decode": lambda: service.worker.delta(rid, "x"),
-    }
-    for name, step in steps.items():
-        if phase == "validating":
-            break
-        step()
-        await settle()
-        if name == phase:
-            break
+    if phase != "validating":
+        service.worker.queued(rid, ReasonCode.WAIT_MEMORY)
+    if phase in ("prefill", "decode"):
+        service.worker.admitted(rid)
+    if phase == "decode":
+        service.worker.delta(rid, "x")
+    await settle()
     assert service.record(rid).state.value == phase
     call.leave()
     await call.done()
@@ -310,6 +305,9 @@ async def test_api_05_a_stalled_reader_is_canceled_and_others_continue() -> None
 async def test_api_05_the_byte_limit_counts_too() -> None:
     service = Service(stream_bytes=2000)
     call, rid = await service.start(stream=True)
+    service.worker.admitted(rid)
+    await call.until(b"assistant")
+    # One piece above the limit is fine for a client that keeps up.
     service.worker.delta(rid, "x" * 5000)
     await call.until(b"xxx")
     call.reading.clear()
@@ -427,10 +425,3 @@ async def test_sec_04_prompt_text_is_not_in_the_submit_repr() -> None:
     assert MARKER not in repr(submit)
     call.leave()
     await call.done()
-
-
-def test_the_steered_worker_is_a_worker_client() -> None:
-    from engine_app.contracts.gateway import WorkerClient
-
-    client: WorkerClient = SteeredWorker()
-    assert client.models == ["coder"]

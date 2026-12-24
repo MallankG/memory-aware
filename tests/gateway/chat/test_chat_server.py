@@ -2,11 +2,12 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import replace
 from typing import Any
 
 import httpx
+import httpx2
 import openai
 import pytest
 from gateway.chat.chat_harness import MARKER, MODEL, PATH, body, events, serve, steered, text_of
@@ -14,7 +15,7 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from engine_app.contracts.enums import ReasonCode, RequestState
 from engine_app.contracts.errors import ErrorCode
-from engine_app.contracts.gateway import GatewayContext
+from engine_app.contracts.gateway import GatewayContext, RequestRecord
 from engine_app.contracts.messages import Submit
 from engine_app.contracts.requests import IntakeLimits
 from engine_app.gateway.fake import (
@@ -130,7 +131,7 @@ async def test_api_04_openai_client_sees_a_failure_after_partial_text(
     assert seen == "Hello, " and caught.value.code == "engine_error"
 
 
-class _Split(httpx.AsyncByteStream):
+class _Split(httpx2.AsyncByteStream):
     def __init__(self, parts: list[bytes]) -> None:
         self._parts = parts
 
@@ -157,11 +158,11 @@ async def test_api_04_streams_survive_splitting_at_every_byte(url: str) -> None:
     # Every piece of an ASCII stream decodes alone, so careless readers are safe as well.
     parts: list[bytes] = []
     headers = {"content-type": reply.headers["content-type"]}
-    transport = httpx.MockTransport(
-        lambda _: httpx.Response(200, headers=headers, stream=_Split(parts))
+    transport = httpx2.MockTransport(
+        lambda _: httpx2.Response(200, headers=headers, stream=_Split(parts))
     )
     async with openai.AsyncOpenAI(
-        base_url="http://test/v1", api_key="k", http_client=httpx.AsyncClient(transport=transport)
+        base_url="http://test/v1", api_key="k", http_client=httpx2.AsyncClient(transport=transport)
     ) as api:
         for parts in _splits(raw):  # noqa: B007
             stream = await api.chat.completions.create(model="coder", messages=HELLO, stream=True)
@@ -170,11 +171,24 @@ async def test_api_04_streams_survive_splitting_at_every_byte(url: str) -> None:
             assert text == "".join(PIECES) and chunks[-1].usage is not None
 
 
+async def _poll[T](look: Callable[[], T | None]) -> T:
+    """A real connection has no event to wait for on this side."""
+    async with asyncio.timeout(10):
+        while True:
+            found = look()
+            if found is not None:
+                return found
+            await asyncio.sleep(0.005)
+
+
 async def _until_waiting(context: GatewayContext) -> str:
-    operator = DEFAULT_KEYS[OPERATOR_KEY]
-    while not any(r.state is RequestState.QUEUED for r in context.registry.list(operator)):
-        await asyncio.sleep(0.005)
-    return next(r.id for r in context.registry.list(operator) if r.state is RequestState.QUEUED)
+    records = context.registry.list
+    return await _poll(
+        lambda: next(
+            (r.id for r in records(DEFAULT_KEYS[OPERATOR_KEY]) if r.state is RequestState.QUEUED),
+            None,
+        )
+    )
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -190,13 +204,15 @@ async def test_api_06_closing_the_connection_cancels_a_waiting_request(
     rid = await _until_waiting(context)
     assert len((await context.worker.status()).requests) == 1
     task.cancel()
-    record = context.registry.find(DEFAULT_KEYS[OPERATOR_KEY], rid)
-    while not record.state.is_final:
-        await asyncio.sleep(0.005)
+
+    def ended() -> RequestRecord | None:
         record = context.registry.find(DEFAULT_KEYS[OPERATOR_KEY], rid)
-    assert record.state is RequestState.CANCELED
-    while (await context.worker.status()).requests:
-        await asyncio.sleep(0.005)
+        return record if record.state.is_final else None
+
+    assert (await _poll(ended)).state is RequestState.CANCELED
+    worker = context.worker
+    assert isinstance(worker, FakeWorkerClient)
+    await _poll(lambda: None if worker.worker.waiting else True)
 
 
 async def test_api_02_queue_events_through_the_real_server(
