@@ -1,0 +1,2731 @@
+{
+ "calibration": null,
+ "comparisons": [],
+ "environment": {
+  "code": "37b2f5d4db7ce1795de93000f6ae66b1caa642e6",
+  "conditions": [
+   {
+    "power_mode": "normal",
+    "power_source": "battery",
+    "thermal": "no warning"
+   },
+   {
+    "power_mode": "normal",
+    "power_source": "battery",
+    "thermal": "no warning"
+   },
+   {
+    "power_mode": "normal",
+    "power_source": "battery",
+    "thermal": "no warning"
+   }
+  ],
+  "created_at": "2026-12-24T02:49:50+00:00",
+  "machine": {
+   "architecture": "arm64",
+   "cores": 10,
+   "memory_bytes": 17179869184,
+   "model": "Mac16,13",
+   "packages": {
+    "memory-aware-engine": "0.1.0",
+    "mlx": "0.33.0",
+    "mlx-lm": "0.32.2",
+    "transformers": "5.27.1"
+   },
+   "processor": "Apple M4",
+   "python": "3.12.13",
+   "system": "Darwin",
+   "system_version": "27.2.1"
+  },
+  "pause_s": 60.0
+ },
+ "format_version": 1,
+ "kind": "measured",
+ "metrics": [
+  {
+   "allocation_failures": 0,
+   "outcomes": {
+    "canceled": 0,
+    "expired": 0,
+    "failed": 0,
+    "finished": 1,
+    "missing": 0,
+    "rejected": 0
+   },
+   "run": 0,
+   "target": "mlx_lm",
+   "values": {
+    "completion_s.interactive": 5.036750125000253,
+    "output_tokens_per_s": 12.706606127298558,
+    "padding_share": 0.0,
+    "peak_bytes.unified": 4730189172.0,
+    "ttft_p50_s.interactive": 2.3918444590017316,
+    "ttft_p95_s.interactive": 2.3918444590017316
+   }
+  },
+  {
+   "allocation_failures": 0,
+   "outcomes": {
+    "canceled": 0,
+    "expired": 0,
+    "failed": 0,
+    "finished": 1,
+    "missing": 0,
+    "rejected": 0
+   },
+   "run": 1,
+   "target": "mlx_lm",
+   "values": {
+    "completion_s.interactive": 5.070172290998016,
+    "output_tokens_per_s": 12.622845206588078,
+    "padding_share": 0.0,
+    "peak_bytes.unified": 4730189172.0,
+    "ttft_p50_s.interactive": 2.4207306659991445,
+    "ttft_p95_s.interactive": 2.4207306659991445
+   }
+  },
+  {
+   "allocation_failures": 0,
+   "outcomes": {
+    "canceled": 0,
+    "expired": 0,
+    "failed": 0,
+    "finished": 1,
+    "missing": 0,
+    "rejected": 0
+   },
+   "run": 2,
+   "target": "mlx_lm",
+   "values": {
+    "completion_s.interactive": 5.476523542001814,
+    "output_tokens_per_s": 11.686245755935582,
+    "padding_share": 0.0,
+    "peak_bytes.unified": 4730189172.0,
+    "ttft_p50_s.interactive": 2.4341009170020698,
+    "ttft_p95_s.interactive": 2.4341009170020698
+   }
+  }
+ ],
+ "model": {
+  "alias": "coder-7b",
+  "backend": "mlx",
+  "revision": "files-d0d28795e667bd3e"
+ },
+ "notice": "",
+ "runs": [
+  {
+   "allocation_failures": 0,
+   "error": "",
+   "layout": [
+    {
+     "at_s": 2.3195959590011626,
+     "padded": 0,
+     "reserved": 768
+    },
+    {
+     "at_s": 2.3489067090013123,
+     "padded": 0,
+     "reserved": 768
+    },
+    {
+     "at_s": 5.036764667001989,
+     "padded": 0,
+     "reserved": 0
+    }
+   ],
+   "memory": [
+    {
+     "active": {
+      "unified": 4296598758
+     },
+     "at_s": 2.550000135670416e-05,
+     "peak": {
+      "unified": 0
+     },
+     "pooled": {
+      "unified": 0
+     }
+    },
+    {
+     "active": {
+      "unified": 4317179116
+     },
+     "at_s": 2.3196265840015258,
+     "peak": {
+      "unified": 4730189172
+     },
+     "pooled": {
+      "unified": 51841248
+     }
+    },
+    {
+     "active": {
+      "unified": 4331042834
+     },
+     "at_s": 2.3489292090016534,
+     "peak": {
+      "unified": 4333925556
+     },
+     "pooled": {
+      "unified": 53776058
+     }
+    },
+    {
+     "active": {
+      "unified": 4353094126
+     },
+     "at_s": 2.39186950000294,
+     "peak": {
+      "unified": 4355096064
+     },
+     "pooled": {
+      "unified": 83109200
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.433447542000067,
+     "peak": {
+      "unified": 4352784954
+     },
+     "pooled": {
+      "unified": 102030728
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.475059209002211,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102032788
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.5165215840024757,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102034852
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.5582026670017513,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102036920
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.6002185420002206,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102038992
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.6417713750015537,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102041068
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.6834755420022702,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102043148
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.7252934590032964,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102045232
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.766847000002599,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102047320
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.8086126670023077,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102049412
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.8503407500029425,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102051508
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.891986042002827,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102053608
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.9336088340023707,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102055712
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.9757325000027777,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102057820
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.017363209000905,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102059932
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.0591586670016113,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102062048
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.1008508750019246,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102064168
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.142470624999987,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102066292
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.1839986670020153,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102068420
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.225682959000551,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102070552
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.2674215840015677,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102072688
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.3093367500005115,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102074828
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.350936750000983,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102076972
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.3927080419998674,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102079120
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.43435595900155,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102081272
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.476544584002113,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102083428
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.518149542000174,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102085588
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.5599539169998025,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102087752
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.6019593750024796,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102089920
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.64404208400083,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102092092
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.6859396250001737,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102094268
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.727948125000694,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102096448
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.769878292001522,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102098632
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.8117354170026374,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102100820
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.853403209002863,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102103012
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.8952235000033397,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102105208
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.9368639170024835,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102107408
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.9788900000021385,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102109612
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.021154834001209,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102111820
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.063147750002827,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102114032
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.105312709001737,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102116248
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.147387500001059,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102118468
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.189788875002705,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102120692
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.232602875003067,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102122920
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.27485337500184,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102125152
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.316691417003312,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102127388
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.358772542000224,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102129628
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.400907292001648,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102131872
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.442941042001621,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102134120
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.484858334002638,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102136372
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.526917334002064,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102138628
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.56892345900269,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102140888
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.61146545900192,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102143152
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.653410709001037,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102145420
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.695637750002788,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102147692
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.73793845900218,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102149968
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.780041292000533,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102152248
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.8220125420011755,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102154532
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.864045459002227,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102156820
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.90657262500099,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102159112
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.948396292002144,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102161408
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.9929182090018,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102163708
+     }
+    },
+    {
+     "active": {
+      "unified": 4334315682
+     },
+     "at_s": 5.0367735420004465,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102168344
+     }
+    },
+    {
+     "active": {
+      "unified": 4309149858
+     },
+     "at_s": 5.036814000002778,
+     "peak": {
+      "unified": 0
+     },
+     "pooled": {
+      "unified": 127334168
+     }
+    }
+   ],
+   "prompt_digest": "3a2923997d901d39c9dea52658f654ab0d808ce7d3171a2b5f966918acda2374",
+   "requests": [
+    {
+     "admitted_s": 0.00012458400306059048,
+     "ended_s": 5.036750125000253,
+     "first_chunk_s": 2.319557625000016,
+     "first_text_s": 2.3918444590017316,
+     "id": "question",
+     "max_output_tokens": 64,
+     "outcome": "finished",
+     "output_tokens": 64,
+     "prompt_tokens": 512,
+     "reason": "length",
+     "scheduled_s": 0.0,
+     "service_class": "interactive",
+     "submitted_s": 4.475000241654925e-05
+    }
+   ],
+   "run": 0,
+   "settings": {
+    "chunk_tokens": 2048,
+    "max_active": 8
+   },
+   "simulated": false,
+   "target": "mlx_lm"
+  },
+  {
+   "allocation_failures": 0,
+   "error": "",
+   "layout": [
+    {
+     "at_s": 2.3475703329968383,
+     "padded": 0,
+     "reserved": 768
+    },
+    {
+     "at_s": 2.3774146659998223,
+     "padded": 0,
+     "reserved": 768
+    },
+    {
+     "at_s": 5.07018262499696,
+     "padded": 0,
+     "reserved": 0
+    }
+   ],
+   "memory": [
+    {
+     "active": {
+      "unified": 4296598758
+     },
+     "at_s": 2.391599991824478e-05,
+     "peak": {
+      "unified": 0
+     },
+     "pooled": {
+      "unified": 0
+     }
+    },
+    {
+     "active": {
+      "unified": 4317179116
+     },
+     "at_s": 2.3475914999980887,
+     "peak": {
+      "unified": 4730189172
+     },
+     "pooled": {
+      "unified": 51841248
+     }
+    },
+    {
+     "active": {
+      "unified": 4331042834
+     },
+     "at_s": 2.377444749999995,
+     "peak": {
+      "unified": 4333925556
+     },
+     "pooled": {
+      "unified": 53776058
+     }
+    },
+    {
+     "active": {
+      "unified": 4353094126
+     },
+     "at_s": 2.4207606249983655,
+     "peak": {
+      "unified": 4355096064
+     },
+     "pooled": {
+      "unified": 83109200
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.4628087079981924,
+     "peak": {
+      "unified": 4352784954
+     },
+     "pooled": {
+      "unified": 102030728
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.5047292079980252,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102032788
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.5465599579983973,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102034852
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.5883989999965706,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102036920
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.6308005829996546,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102038992
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.672970957999496,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102041068
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.714691582998057,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102043148
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.7565312079968862,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102045232
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.798572082996543,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102047320
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.8404825829966285,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102049412
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.882383582997136,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102051508
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.9243622079993656,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102053608
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.966402874997584,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102055712
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.0084247499980847,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102057820
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.0503410829987843,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102059932
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.092311249998602,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102062048
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.1342011249980715,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102064168
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.1762009159974696,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102066292
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.2181408749966067,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102068420
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.2604168329999084,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102070552
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.3027408749985625,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102072688
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.3449876659979054,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102074828
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.386911665998923,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102076972
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.4290176249996875,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102079120
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.470976915999927,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102081272
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.5128700409986777,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102083428
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.555072957999073,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102085588
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.5969943329982925,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102087752
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.639264915997046,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102089920
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.681201332998171,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102092092
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.723438332999649,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102094268
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.7653904159997182,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102096448
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.807338915998116,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102098632
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.849208665997139,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102100820
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.891313124997396,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102103012
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.93316641599813,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102105208
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.9753258749988163,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102107408
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.01727737499823,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102109612
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.059323374996893,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102111820
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.101410582999961,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102114032
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.143373499999143,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102116248
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.185366082998371,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102118468
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.227505499999097,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102120692
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.269715915997949,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102122920
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.311902082998131,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102125152
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.3539331249994575,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102127388
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.395938290999766,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102129628
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.437905124999816,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102131872
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.479903832998389,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102134120
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.5220379999991565,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102136372
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.564186582996626,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102138628
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.606474874999549,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102140888
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.648805665998225,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102143152
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.691111832999013,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102145420
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.733187415997236,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102147692
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.775425249998079,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102149968
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.817474249997758,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102152248
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.859664874998998,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102154532
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.901687749999837,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102156820
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.9437782499990135,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102159112
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.9858740829986345,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102161408
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.028030582998326,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102163708
+     }
+    },
+    {
+     "active": {
+      "unified": 4334315682
+     },
+     "at_s": 5.070186790999287,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102168344
+     }
+    },
+    {
+     "active": {
+      "unified": 4309149858
+     },
+     "at_s": 5.070210540998232,
+     "peak": {
+      "unified": 0
+     },
+     "pooled": {
+      "unified": 127334168
+     }
+    }
+   ],
+   "prompt_digest": "3a2923997d901d39c9dea52658f654ab0d808ce7d3171a2b5f966918acda2374",
+   "requests": [
+    {
+     "admitted_s": 0.00012008299745502882,
+     "ended_s": 5.070172290998016,
+     "first_chunk_s": 2.347544582997216,
+     "first_text_s": 2.4207306659991445,
+     "id": "question",
+     "max_output_tokens": 64,
+     "outcome": "finished",
+     "output_tokens": 64,
+     "prompt_tokens": 512,
+     "reason": "length",
+     "scheduled_s": 0.0,
+     "service_class": "interactive",
+     "submitted_s": 4.337499922257848e-05
+    }
+   ],
+   "run": 1,
+   "settings": {
+    "chunk_tokens": 2048,
+    "max_active": 8
+   },
+   "simulated": false,
+   "target": "mlx_lm"
+  },
+  {
+   "allocation_failures": 0,
+   "error": "",
+   "layout": [
+    {
+     "at_s": 2.3545761670029606,
+     "padded": 0,
+     "reserved": 768
+    },
+    {
+     "at_s": 2.389800125001784,
+     "padded": 0,
+     "reserved": 768
+    },
+    {
+     "at_s": 5.476535667003191,
+     "padded": 0,
+     "reserved": 0
+    }
+   ],
+   "memory": [
+    {
+     "active": {
+      "unified": 4296598758
+     },
+     "at_s": 3.320900214021094e-05,
+     "peak": {
+      "unified": 0
+     },
+     "pooled": {
+      "unified": 0
+     }
+    },
+    {
+     "active": {
+      "unified": 4317179116
+     },
+     "at_s": 2.3546445419997326,
+     "peak": {
+      "unified": 4730189172
+     },
+     "pooled": {
+      "unified": 51841248
+     }
+    },
+    {
+     "active": {
+      "unified": 4331043602
+     },
+     "at_s": 2.3898465420024877,
+     "peak": {
+      "unified": 4333926324
+     },
+     "pooled": {
+      "unified": 53774238
+     }
+    },
+    {
+     "active": {
+      "unified": 4353094126
+     },
+     "at_s": 2.43414820900216,
+     "peak": {
+      "unified": 4355096064
+     },
+     "pooled": {
+      "unified": 83108148
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.4782605420004984,
+     "peak": {
+      "unified": 4352784954
+     },
+     "pooled": {
+      "unified": 102030700
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.5204444590017374,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102032760
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.56281520900302,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102034824
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.6126307920021645,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102036892
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.6637084590001905,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102038964
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.717220084003202,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102041040
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.767021167001076,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102043120
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.8184305840004527,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102045204
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.8679385840005125,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102047292
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.9199054170021554,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102049384
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 2.9714224170020316,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102051480
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.021309667001333,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102053580
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.071848999999929,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102055684
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.122405792000791,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102057792
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.173991042000125,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102059904
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.2183204170032695,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102062020
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.2613495420009713,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102064140
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.3038229170015256,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102066264
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.346632374999899,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102068392
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.392283542001678,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102070524
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.442831959000614,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102072660
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.4963971670003957,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102074800
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.547788292002224,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102076944
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.600043334001384,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102079092
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.6535892499996407,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102081244
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.6976178340009938,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102083400
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.7405024170002434,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102085560
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.7835927500018443,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102087724
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.826750834003178,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102089892
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.8695809170021676,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102092064
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.9129080420025275,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102094240
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 3.955933167002513,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102096420
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.00021683399973,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102098604
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.05030333400282,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102100792
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.102014459000202,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102102984
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.153584750001755,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102105180
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.204112625000562,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102107380
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.255126416999701,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102109584
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.30654245900223,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102111792
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.3546206669998355,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102114004
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.403269125003135,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102116220
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.450084625001182,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102118440
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.5011800000029325,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102120664
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.55276587499975,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102122892
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.603236124999967,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102125124
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.656585584001732,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102127360
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.704854084000544,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102129600
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.755146625000634,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102131844
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.806241250000312,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102134092
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.8563100840001425,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102136344
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.9089295840021805,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102138600
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 4.958925750001072,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102140860
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.00992220900298,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102143124
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.059586292001768,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102145392
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.110845667000831,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102147664
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.162639375001163,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102149940
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.205999334000808,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102152220
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.249112792000233,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102154504
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.29144408400316,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102156792
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.33433312499983,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102159084
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.380025792001106,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102161380
+     }
+    },
+    {
+     "active": {
+      "unified": 4334318014
+     },
+     "at_s": 5.425873375002993,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102163680
+     }
+    },
+    {
+     "active": {
+      "unified": 4334315682
+     },
+     "at_s": 5.4765457499997865,
+     "peak": {
+      "unified": 4334318014
+     },
+     "pooled": {
+      "unified": 102168316
+     }
+    },
+    {
+     "active": {
+      "unified": 4309149858
+     },
+     "at_s": 5.476574750002328,
+     "peak": {
+      "unified": 0
+     },
+     "pooled": {
+      "unified": 127334140
+     }
+    }
+   ],
+   "prompt_digest": "3a2923997d901d39c9dea52658f654ab0d808ce7d3171a2b5f966918acda2374",
+   "requests": [
+    {
+     "admitted_s": 0.00019083400184172206,
+     "ended_s": 5.476523542001814,
+     "first_chunk_s": 2.3545325840022997,
+     "first_text_s": 2.4341009170020698,
+     "id": "question",
+     "max_output_tokens": 64,
+     "outcome": "finished",
+     "output_tokens": 64,
+     "prompt_tokens": 512,
+     "reason": "length",
+     "scheduled_s": 0.0,
+     "service_class": "interactive",
+     "submitted_s": 5.9042002249043435e-05
+    }
+   ],
+   "run": 2,
+   "settings": {
+    "chunk_tokens": 2048,
+    "max_active": 8
+   },
+   "simulated": false,
+   "target": "mlx_lm"
+  }
+ ],
+ "simulated_cost": null,
+ "trace": {
+  "description": "One short question alone. Not a gate trace",
+  "events": [],
+  "format_version": 1,
+  "name": "speed-check",
+  "requests": [
+   {
+    "after": null,
+    "at_s": 0.0,
+    "client": "client",
+    "id": "question",
+    "max_output_tokens": 64,
+    "prompt_seed": 0,
+    "prompt_tokens": 512,
+    "service_class": "interactive"
+   }
+  ],
+  "resolution": null,
+  "seed": 0
+ },
+ "trace_digest": "e54a9aba620924ce3c2749971b1723cd96469f7d574049cf458d705242a5b3f2"
+}
