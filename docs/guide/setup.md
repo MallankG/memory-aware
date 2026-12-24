@@ -2,10 +2,10 @@
 
 | System | State |
 | --- | --- |
-| macOS 15 or newer, Apple silicon | Supported from a source checkout. Not yet run as a whole with a real model |
-| Linux x86_64 | In progress. `engine serve` refuses to start. Useful for development and simulated tests |
-| Windows 11 x86_64 | In progress. The same |
-| Installers for any system | In progress. For now you need a source checkout |
+| macOS 15 or newer, Apple silicon | Works from a source checkout. Not yet run as a whole with a real model |
+| Linux x86_64 | The same, with llama.cpp. Never run on a GPU |
+| Windows 11 x86_64 | The same, with llama.cpp. Never run on a GPU |
+| Installers | None to download yet. [WP-24](../handoff/WP-24.md) says how to build one |
 
 ## macOS
 
@@ -112,16 +112,52 @@ background = 1800
 - `engine serve` also takes `--port` and `--budget`. They win over the file.
 - An unknown setting is an error. Keys never belong in this file.
 
-## Linux and Windows
+### Several models
 
-You can work on the code and run the simulated tests:
+List them in the settings, the most important first. Measure each one, then start the service without a name.
 
-```bash
-uv sync --extra mlx
-uv run pytest tests/e2e
+```toml
+budget = 12000
+
+[[models]]
+alias = "coder-7b"
+weight = 3
+
+[[models]]
+alias = "coder-1.5b"
+weight = 1
 ```
 
-On Linux, this installs MLX for the CPU. On Windows, MLX is not available and its tests are skipped. The simulated model invents its times and its memory, so its numbers say nothing about real speed.
+Every model gets the memory it needs at least. `weight` divides the rest. `engine serve ALIAS` serves only that model.
+
+## Linux and Windows
+
+These steps have not been tried on a computer with an NVIDIA GPU yet. The steps for macOS count here too, except for these points.
+
+| Step | Difference |
+| --- | --- |
+| 1. Tools | The model library is llama.cpp, which is compiled during the installation. That takes several minutes and needs a C++ compiler: gcc and g++ on Linux, Visual Studio with C++ on Windows |
+| 2. Pressure helper | Not needed |
+| 4. Model | `coder` is a GGUF file here, with about 4.4 GiB |
+| Settings | On Linux in `~/.config/memory-aware-engine/settings.toml`. On Windows in `%LOCALAPPDATA%\memory-aware-engine\config\settings.toml` |
+
+For an NVIDIA GPU, install the CUDA toolkit first. On Linux:
+
+```bash
+CMAKE_ARGS=-DGGML_CUDA=on uv sync --extra llamacpp
+```
+
+On Windows, in PowerShell:
+
+```powershell
+$env:CMAKE_ARGS = "-DGGML_CUDA=on"; uv sync --extra llamacpp
+```
+
+Without a GPU, leave out the setting. The model then runs on the processor, which is slow. `uv run engine doctor` says which one is used.
+
+If llama.cpp was already installed without CUDA, add `--reinstall-package llama-cpp-python --no-cache`.
+
+Beside a GPU, `budget` is the memory of the GPU. The automatic value is 80% of it, less what other programs use.
 
 ## Remove
 
@@ -129,4 +165,10 @@ On Linux, this installs MLX for the CPU. On Windows, MLX is not available and it
 uv run engine remove coder
 ```
 
-This deletes the model. On macOS, keys, settings and measurements are in `~/Library/Application Support/memory-aware-engine`. Delete that folder and the checkout to remove everything.
+This deletes the model. To remove everything, also delete the checkout and these folders with keys, settings and measurements:
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/memory-aware-engine` |
+| Linux | `~/.config/memory-aware-engine` and `~/.local/share/memory-aware-engine` |
+| Windows | `%LOCALAPPDATA%\memory-aware-engine` |
