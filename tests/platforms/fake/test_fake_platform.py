@@ -1,12 +1,16 @@
+import inspect
 from pathlib import Path
 
 import pytest
 from conformance.platform import PlatformConformance
 
+from engine_app import discovery
 from engine_app.contracts.enums import PressureLevel
+from engine_app.contracts.memory import HOST, UNIFIED
 from engine_app.contracts.platform import Platform
 from engine_app.platforms.fake.clock import FakeClock
 from engine_app.platforms.fake.platform import FakePlatform
+from engine_app.platforms.fake.plugin import PLUGIN
 
 
 class TestNative(PlatformConformance):
@@ -46,3 +50,15 @@ async def test_clock_wakes_sleepers_in_order() -> None:
     assert log[-1] == ("a", 2) and clock.monotonic() == 2.75
     for task in tasks:
         await task
+
+
+@pytest.mark.parametrize(("separate_gpu", "pool"), [(False, UNIFIED), (True, HOST)])
+def test_system_memory_beside_a_gpu_is_the_host_pool(separate_gpu: bool, pool: str) -> None:
+    platform = PLUGIN.create(separate_gpu=separate_gpu)
+    assert [(p.id, p.kind) for p in platform.pools()] == [(pool, pool)]
+    assert set(platform.read_memory().available) == {pool}
+
+
+def test_every_platform_can_be_told_about_a_gpu() -> None:
+    for plugin in discovery.platforms().values():
+        assert "separate_gpu" in inspect.signature(plugin.create).parameters
