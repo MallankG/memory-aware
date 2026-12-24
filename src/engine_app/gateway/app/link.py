@@ -145,6 +145,15 @@ class WorkerLink:
             state_reason=f"The model is busy. These values are {age:.0f} seconds old.",
         )
 
+    @property
+    def status_at(self) -> float | None:
+        """Monotonic time of the report that status() returns now.
+
+        None while the worker has sent no report, because status() then only shows what the
+        gateway knows.
+        """
+        return None if self._report is None else self._report[0]
+
     async def control(self, command: Control) -> Reply:
         if self._send is None or not self.ready:
             return _no_worker(command.call_id)
