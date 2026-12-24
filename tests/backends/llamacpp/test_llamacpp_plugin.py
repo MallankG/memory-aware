@@ -3,11 +3,13 @@
 import importlib.util
 import subprocess
 import sys
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from engine_app.backends.llamacpp.plugin import PLUGIN, probe
+from engine_app.contracts.memory import MIB
 from engine_app.discovery import backends
 
 
@@ -44,3 +46,14 @@ def test_without_a_gpu_the_backend_is_available_with_a_warning(library: Any) -> 
     assert result.ok
     if library.cuda_device() is None:
         assert "CPU" in result.reason
+
+
+def test_a_gpu_is_named_and_is_not_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Measured memory counts only for this text, so it may not change with free memory."""
+    gpu = SimpleNamespace(model="NVIDIA GeForce RTX 4070", total=12_282 * MIB)
+    native = SimpleNamespace(cuda_device=lambda: gpu)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(importlib, "import_module", lambda name: native)
+    result = probe()
+    assert result.ok and result.reason == ""
+    assert result.device == "NVIDIA GeForce RTX 4070, 12,282 MiB"
