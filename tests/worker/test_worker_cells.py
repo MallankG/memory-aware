@@ -1,6 +1,8 @@
 """A backend with cells on a separate GPU: order of creation, budgets, measuring and serving."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -12,7 +14,8 @@ from engine_app import discovery
 from engine_app.backends.fake.backend import FakeBackend, FakeConfig
 from engine_app.contracts.backend import Availability, BackendPlugin
 from engine_app.contracts.enums import ServiceClass, WorkerState
-from engine_app.contracts.memory import HOST, MIB, UNIFIED
+from engine_app.contracts.errors import BackendError
+from engine_app.contracts.memory import HOST, MIB, UNIFIED, PoolCapacity
 from engine_app.contracts.messages import Finished, Load, ToGateway
 from engine_app.contracts.platform import Platform
 from engine_app.contracts.requests import Limits, ModelRef
@@ -20,7 +23,7 @@ from engine_app.engine import Engine, EngineRequest
 from engine_app.engine.calibration import longest_row
 from engine_app.platforms.common.system_clock import SystemClock
 from engine_app.platforms.fake.platform import FakePlatform
-from engine_app.worker.calibration import CalibrationStore
+from engine_app.worker.calibration import CalibrationStore, calibration_source, device_of
 from engine_app.worker.late_platform import LatePlatform
 from engine_app.worker.measuring import MeasureJob, MeasuringFailed, measure
 from engine_app.worker.setup import LoadRefused, prepare
@@ -98,6 +101,40 @@ def test_a_status_request_before_the_model_does_not_fix_the_platform(tmp_path: P
     real = late.settle(separate_gpu=True)
     assert seen == [False, True]
     assert late.pools() == real.pools() and real.pools()[0].id == HOST
+
+
+class UnreadableGpu(FakeBackend):
+    def device_pools(self) -> Sequence[PoolCapacity]:
+        raise BackendError("NVML cannot read the GPU")
+
+
+def _prepare(model: ModelRef, plugin: BackendPlugin, platform: FakePlatform) -> None:
+    prepare(
+        Load(model=model),
+        plugins={plugin.name: plugin},
+        platform=platform,
+        clock=SystemClock(),
+        emit=lambda message: None,
+    )
+
+
+def test_an_unreadable_gpu_is_not_blamed_on_the_model(tmp_path: Path) -> None:
+    plugin = BackendPlugin("gpu", lambda: Availability(True), UnreadableGpu)
+    with pytest.raises(LoadRefused, match="driver"):
+        _prepare(MODEL, plugin, FakePlatform(tmp_path))
+
+
+def test_memory_measured_on_another_gpu_is_refused(gpu: None, tmp_path: Path) -> None:
+    platform = FakePlatform(tmp_path, separate_gpu=True)
+    old, new = (Availability(True, device=f"GPU {n}, 8,192 MiB") for n in ("A", "B"))
+    table = measure(MeasureJob(MODEL, {UNIFIED: 100 * MIB}, ONE, automatic=True)).table
+    table = replace(table, source=calibration_source(MODEL, device_of(old)))
+    CalibrationStore(platform).write(MODEL, table)
+    create = partial(FakeBackend, GPU)
+    with pytest.raises(LoadRefused, match="has not been measured"):
+        _prepare(MODEL, BackendPlugin("gpu", lambda: new, create), platform)
+    with pytest.raises(LoadRefused, match="files"):  # The table counts, so the next check runs.
+        _prepare(MODEL, BackendPlugin("gpu", lambda: old, create), platform)
 
 
 # Measuring

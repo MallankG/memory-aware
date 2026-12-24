@@ -89,7 +89,7 @@ Every system also uses three marks on available memory: constrained below **15%*
 
 **NVIDIA GPU, on Linux and Windows**
 
-- A plain `--budget N` does not work beside a GPU yet, also for `engine calibrate`. The automatic budget works by design. WP-20 changes this.
+- Beside a GPU, a plain `--budget N` is the budget of the GPU. This was tested with a simulated GPU only.
 - A lost GPU probably ends the worker process. The gateway then restarts it.
 - Where NVML gives no size per process, as on most Windows computers and in containers, GPU memory is the library's own buffers plus what the driver took while the model loaded. Another program that changes its GPU memory in those seconds makes this wrong.
 

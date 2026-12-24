@@ -441,6 +441,15 @@ async def test_obs_01_a_slow_worker_gives_the_last_report_with_its_age(service: 
     assert (await service.status())["report_age_s"] == 0
 
 
+async def test_obs_01_a_busy_worker_that_answers_with_an_old_report_shows_its_age(
+    service: Service,
+) -> None:
+    service.worker.report = REPORT
+    service.worker.status_at = service.clock.monotonic()  # type: ignore[attr-defined]
+    await service.clock.advance(4)
+    assert (await service.status())["report_age_s"] == 4
+
+
 async def test_obs_01_a_lost_question_is_asked_again(service: Service) -> None:
     service.worker.report = REPORT
     service.worker.answers.clear()

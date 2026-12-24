@@ -140,6 +140,24 @@ async def test_the_budget_of_the_settings_reaches_the_engine() -> None:
         assert pool.budget == 5_000 * MIB and pool.baseline == 1_024 * MIB
 
 
+async def test_a_restart_keeps_the_last_accepted_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The link stands in for the engine here. It only confirms."""
+    app = service(budget_mib=5_000)
+    async with running(app) as http:
+        await ready(http)
+
+        async def confirm(command: m.Control) -> m.Reply:
+            return m.Reply(call_id=command.call_id)
+
+        monkeypatch.setattr(app.worker.link, "control", confirm)
+        change = m.ApplyBudget(call_id="x", budgets={UNIFIED: 6_000 * MIB}, generation=1)
+        await app.client.control(change)
+        psutil.Process(app.worker.pid).kill()
+        await eventually(lambda: app.worker.restarts == 1 and app.worker.link.ready)
+        report = await app.client.status()
+        assert report.pools[0].budget == 6_000 * MIB and report.workers == ()
+
+
 async def test_stopping_twice_ends_a_worker_that_does_not_drain() -> None:
     app = service((sys.executable, CHILD, "stuck"))
     async with running(app) as http:

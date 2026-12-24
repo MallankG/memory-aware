@@ -23,9 +23,10 @@ from engine_app.backends.fake.backend import FakeBackend, FakeConfig
 from engine_app.catalog.store import Installed
 from engine_app.cli import wiring
 from engine_app.cli.main import main
-from engine_app.contracts.backend import Availability, BackendPlugin, StepResult
+from engine_app.contracts.backend import Availability, BackendPlugin, ModelInfo, StepResult
 from engine_app.contracts.enums import PressureLevel
 from engine_app.contracts.errors import ApiError, ErrorCode
+from engine_app.contracts.memory import Bytes
 from engine_app.contracts.platform import Platform, PlatformPlugin, PressureEvent
 from engine_app.contracts.requests import ModelProfile, ModelRef
 from engine_app.platforms.common import posix_files
@@ -39,6 +40,10 @@ OTHER_ALIAS = "fake-again"
 ROOT = "ENGINE_FAKE_ROOT"
 STEP = "ENGINE_FAKE_STEP_S"
 """Seconds that one model step takes, so that work overlaps as in real life."""
+GPU = "ENGINE_FAKE_GPU"
+"""Set to any text to give the machine a GPU with 24 GiB of its own."""
+LOADS = "loads"
+"""A file that gets one line when a model starts to load, and one when it has loaded."""
 PRESSURE_FILE = "pressure"
 """Holds one word: normal, warning, critical, or stop to end the signal."""
 LEVELS = {
@@ -73,6 +78,17 @@ class SharedPlatform(FakePlatform):
 
 
 class PacedBackend(FakeBackend):
+    def __init__(self) -> None:
+        super().__init__(FakeConfig(pool="gpu:0") if GPU in os.environ else None)
+
+    def load(self, model: ModelRef, budgets: Bytes) -> ModelInfo:
+        with (Path(os.environ[ROOT]) / LOADS).open("a") as file:
+            print(f"start {model.alias}", file=file, flush=True)
+            time.sleep(20 * float(os.environ.get(STEP, "0")))
+            info = super().load(model, budgets)
+            print(f"end {model.alias}", file=file, flush=True)
+        return info
+
     def step(self, group: int, chunk_tokens: int) -> StepResult:
         time.sleep(float(os.environ.get(STEP, "0")))
         return super().step(group, chunk_tokens)

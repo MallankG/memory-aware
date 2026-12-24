@@ -11,6 +11,7 @@ from engine_app.contracts.backend import (
     ModelBackend,
     ModelInfo,
 )
+from engine_app.contracts.errors import BackendError, DeviceLost
 from engine_app.contracts.memory import MIB
 from engine_app.contracts.messages import Load, ToGateway
 from engine_app.contracts.platform import Clock, Platform
@@ -24,7 +25,7 @@ from engine_app.memory import (
     synthetic_table,
 )
 
-from .calibration import CalibrationStore, calibration_source
+from .calibration import CalibrationStore, calibration_source, device_of
 from .late_platform import LatePlatform
 
 FAKE = "fake"
@@ -53,12 +54,21 @@ def prepare(
         raise LoadRefused(f"The {model.backend} backend cannot run here: {available.reason}.")
     # The backend comes first, because it alone knows whether the model runs on a separate GPU.
     backend = plugin.create()
-    devices = backend.device_pools()
+    try:
+        devices = backend.device_pools()
+    except DeviceLost:
+        raise
+    except BackendError:
+        # No model file was opened yet, so the message must not blame one.
+        raise LoadRefused(
+            "The memory of the GPU cannot be read. Check the GPU and its driver, then start again."
+        ) from None
     if isinstance(platform, LatePlatform):
         platform = platform.settle(separate_gpu=bool(devices))
     table = None
     if model.backend != FAKE:
-        table = CalibrationStore(platform).find(model, calibration_source(model, available.reason))
+        source = calibration_source(model, device_of(available))
+        table = CalibrationStore(platform).find(model, source)
         if table is None:
             raise LoadRefused(
                 f"The memory use of {model.alias!r} has not been measured with this machine, "

@@ -2,6 +2,7 @@ import importlib
 import importlib.util
 
 from engine_app.contracts.backend import Availability, BackendPlugin, ModelBackend
+from engine_app.contracts.memory import MIB
 
 
 def probe() -> Availability:
@@ -21,7 +22,7 @@ def probe() -> Availability:
             True,
             "no NVIDIA GPU, or llama.cpp was built without CUDA, so it uses the CPU and is slow",
         )
-    return Availability(True)
+    return Availability(True, device=f"{device.model}, {device.total // MIB:,} MiB")
 
 
 def create() -> ModelBackend:

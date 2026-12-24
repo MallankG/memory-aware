@@ -38,11 +38,16 @@ WORKER_NAMES = ("engine_app.worker", "fake_engine.py worker", "real_engine.py wo
 
 
 def settings_text(settings: Mapping[str, Any]) -> str:
-    """TOML in the format of PRD section 10."""
-    simple = [f"{k} = {json.dumps(v)}" for k, v in settings.items() if not isinstance(v, dict)]
-    for name, table in settings.items():
-        if isinstance(table, dict):
-            simple += [f"\n[{name}]", *(f"{k} = {json.dumps(v)}" for k, v in table.items())]
+    """TOML in the format of PRD section 10. A list holds tables."""
+    tables = {name: value for name, value in settings.items() if isinstance(value, dict | list)}
+    simple = [f"{k} = {json.dumps(v)}" for k, v in settings.items() if k not in tables]
+    for name, value in tables.items():
+        head = f"[[{name}]]" if isinstance(value, list) else f"[{name}]"
+        for table in value if isinstance(value, list) else [value]:
+            simple += [
+                f"\n{head}",
+                *(f"{json.dumps(k)} = {json.dumps(v)}" for k, v in table.items()),
+            ]
     return "\n".join(simple) + "\n"
 
 
@@ -102,6 +107,8 @@ class Installation:
         self._names: list[str] = []
         self.keys: list[str] = []
         """Every key that was created."""
+        self.extra: dict[str, str] = {}
+        """Variables for every command."""
         self.set_pressure("normal")
 
     def share_models(self, models: Path) -> None:
@@ -123,7 +130,7 @@ class Installation:
             env[fake_engine.ROOT] = str(self.home)
         elif sys.platform == "darwin":
             env["ENGINE_PRESSURE_HELPER"] = str(self.helper())
-        return {**env, **(extra or {})}
+        return {**env, **self.extra, **(extra or {})}
 
     def helper(self) -> Path:
         """Stands in for the macOS helper, so that pressure can be simulated without sudo."""
@@ -197,8 +204,8 @@ class Installation:
         self.keys.append((child.printed() if code == 0 else self.run("key", "reset-admin")).strip())
         return self.keys[-1]
 
-    def calibrate(self) -> str:
-        return self.run("calibrate", MODEL, timeout_s=CALIBRATE_S)
+    def calibrate(self, *options: str) -> str:
+        return self.run("calibrate", MODEL, *options, timeout_s=CALIBRATE_S)
 
     def close(self) -> None:
         for name in list(self._names):
@@ -214,8 +221,9 @@ class Service:
         settings: Mapping[str, Any] | None = None,
         *options: str,
         step_s: float = STEP_S,
-        alias: str = MODEL,
+        alias: str | None = MODEL,
     ) -> None:
+        """Without an alias, the settings must name the models."""
         self.installation = installation
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
@@ -223,7 +231,7 @@ class Service:
         file.write_text(settings_text(settings or {}), encoding="utf-8")
         self.child = installation.spawn(
             "serve",
-            alias,
+            *([] if alias is None else [alias]),
             *("--port", str(self.port), "--config", str(file)),
             *options,
             extra=None if REAL_MODEL else {fake_engine.STEP: str(step_s)},
@@ -241,13 +249,22 @@ class Service:
 
     def worker(self) -> psutil.Process:
         """The process that owns the model. On Windows, launchers have the same command line."""
-        found = [
+        found = self._worker_processes()
+        assert found, "no worker process is running"
+        return max(found, key=lambda p: p.memory_info().rss)
+
+    def workers(self) -> list[psutil.Process]:
+        """One process for each model. A launcher has its worker as a child."""
+        found = self._worker_processes()
+        parents = {p.ppid() for p in found}
+        return [p for p in found if p.pid not in parents]
+
+    def _worker_processes(self) -> list[psutil.Process]:
+        return [
             p
             for p in self.child.members()
             if any(name in " ".join(p.cmdline()) for name in WORKER_NAMES)
         ]
-        assert found, "no worker process is running"
-        return max(found, key=lambda p: p.memory_info().rss)
 
     def stop(self, timeout_s: float = STOP_S) -> int:
         """Ask politely and return the exit code. Nothing may be left."""
