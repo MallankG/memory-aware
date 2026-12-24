@@ -106,6 +106,8 @@ def test_prs_05_a_lost_pressure_signal_is_shown_and_slows_down(
     service: Service = start()
     installation.set_pressure("stop")
     service.wait_status(operator, lambda s: "pressure" in s["missing_sensors"], "missing signal")
+    # The report names the lost signal at once. The engine reacts with its next reading.
+    service.wait_status(operator, lambda s: s["pressure"] == "constrained", "slowing down")
     waiting = service.stream(chat, "hello", 8)
     waiting.wait_comment("reason=wait_pressure", SOON_S)
     installation.set_pressure("normal")
