@@ -14,13 +14,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from engine_app import discovery
+from engine_app.engine.calibration import calibrate, warm_up
 from engine_app.memory import CalibrationTable
+from engine_app.worker.calibration import calibration_source
 
-from .calibration import calibrate, sizes
+from .calibration import sizes
 from .environment import code_version, condition, machine
 from .metrics import RunResult
 from .report import Environment, ModelFacts, Report, build
-from .target import Recorder, Target, build_prompt, moments, warm_up
+from .target import Recorder, Target, build_prompt, moments
 from .targets import PRICED, TARGETS, SetupError, Spec, budgets, create, create_backend
 from .timing import BenchClock, RealClock, VirtualClock
 from .trace import Trace, resolve
@@ -82,21 +84,10 @@ def _check(spec: Spec) -> None:
     create(spec).close()
 
 
-def calibration_source(spec: Spec) -> str:
-    """What the measured memory depends on. A table is only valid for the same facts."""
-    m = machine()
-    libraries = ", ".join(f"{k} {m.packages[k]}" for k in ("mlx", "mlx-lm") if k in m.packages)
-    device = discovery.backends()[spec.backend].probe().reason or "default device"
-    return (
-        f"measured on {m.model}, {m.processor}, {device}; {spec.backend} backend, {libraries}; "
-        f"model revision {spec.revision}"
-    )
-
-
 def calibrate_here(spec: Spec, trace: Trace, file: Path | None = None) -> CalibrationTable:
     """Measure what this trace needs, on top of what the file already holds."""
     backend, model = create_backend(spec)
-    source = calibration_source(spec)
+    source = calibration_source(model, discovery.backends()[spec.backend].probe().reason)
     table = CalibrationTable(source)
     if file is not None and file.exists():
         try:
