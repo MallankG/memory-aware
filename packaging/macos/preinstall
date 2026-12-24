@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs as root before the files are copied. A message shows in the installer log.
+set -eu
+target=/usr/local/lib/memory-aware-engine
+
+fail() { echo "$1" >&2; exit 1; }
+
+[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || fail "This needs a Mac with Apple silicon."
+[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ] || fail "This needs macOS 15 or newer."
+if [ -e "$target" ] && [ ! -f "$target/build-info.json" ]; then
+    fail "$target exists and is not an installed engine."
+fi
+link=/usr/local/bin/engine
+if [ -e "$link" ] || [ -L "$link" ]; then
+    [ "$(readlink "$link")" = ../lib/memory-aware-engine/bin/engine ] ||
+        fail "Another program is at $link."
+fi
+if pgrep -f "$target/python/bin" >/dev/null; then
+    fail "The engine is running. Stop it first."
+fi
+# Files of the old version must not mix with the new one.
+rm -rf "$target"
