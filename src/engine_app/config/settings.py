@@ -176,7 +176,7 @@ def _unknown(name: str, source: str) -> SettingsError:
     return SettingsError(f"{source}: unknown setting {name!r}.{advice}")
 
 
-def _check(name: str, value: object, source: str) -> object:
+def _check(name: str, value: object, source: str) -> Any:
     """Text is accepted for numbers outside the file, where everything is text."""
     if name not in KEYS:
         raise _unknown(name, source)
