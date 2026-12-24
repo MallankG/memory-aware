@@ -124,6 +124,7 @@ class FakeWorker:
                     in_use=1792 * MIB,
                     reserved=0,
                     available=9000 * MIB,
+                    projected_peak=1792 * MIB,
                 ),
             ),
             requests=tuple(

@@ -45,6 +45,12 @@ class Load(_Message):
     first_group_id: GroupId = Field(default=1, ge=1)
     """Where this process starts to count. A process that replaces another gets higher numbers
     than the old one can have reached, so an old edit never matches. See docs/adr/0028."""
+    victim_order: int = Field(default=0, ge=0, le=4)
+    """Half seconds to wait at critical pressure before the first victim.
+
+    Workers that share memory get different numbers, so that one event does not cancel work
+    in all of them. docs/adr/0026 says when the wait ends early.
+    """
 
 
 class Submit(_Message):
