@@ -60,7 +60,7 @@ def run(out: Path, *, quick: bool) -> PartResult:
     measurements: dict[str, object] = {
         "prompts": len(prompts),
         "tokens_per_reply": REPLY,
-        "near_tie_limit": NEAR_TIE,
+        "near_tie_limit": f"{NEAR_TIE}, a proposal without a measurement behind it",
         "differences": [
             f"prompt {d.prompt}, {d.where}: after {d.token} tokens, scores {d.gap:.4f} apart"
             for d in differences
@@ -76,7 +76,13 @@ def run(out: Path, *, quick: bool) -> PartResult:
     measurements |= tests.measurements()
     if unexplained or tests.problem:
         text = f"{len(unexplained)} replies differ without an explanation. " if unexplained else ""
-        return PartResult(NAME, "failed", f"{text}{tests.problem}".strip(), measurements)
+        if tests.problem:
+            text += (
+                f"{tests.problem} Some tests demand the same text in a group and alone. If only "
+                "those failed, two tokens with almost the same score may be the cause. Look at "
+                f"`differences` in this report and at {NAME}/pytest.log."
+            )
+        return PartResult(NAME, "failed", text.strip(), measurements)
     reason = (
         "Replies alone, in a group and from unmodified MLX-LM are the same, or differ only where "
         "two tokens score almost the same. The backend tests passed."
