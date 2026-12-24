@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from engine_app.contracts.errors import BackendError
+from engine_app.contracts.errors import BackendError, PromptRejected
 from engine_app.contracts.requests import ChatMessage, ModelRef
 
 type MakeModel = Callable[..., ModelRef]
@@ -103,7 +103,7 @@ def test_a_template_error_does_not_quote_the_prompt(make_model: MakeModel) -> No
     settings = json.loads(file.read_text())
     settings["chat_template"] = "{{ raise_exception(messages[0].content) }}"
     file.write_text(json.dumps(settings))
-    with pytest.raises(BackendError) as caught:
+    with pytest.raises(PromptRejected) as caught:
         load(model).render([ChatMessage("user", "secret")])
     assert "secret" not in str(caught.value)
     assert caught.value.__cause__ is None and caught.value.__context__ is None

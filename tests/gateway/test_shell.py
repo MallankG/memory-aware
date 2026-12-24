@@ -11,7 +11,13 @@ from engine_app.contracts.messages import Submit
 from engine_app.contracts.requests import ChatMessage, ModelRef
 from engine_app.gateway.deps import Caller, Operator
 from engine_app.gateway.factory import create_app
-from engine_app.gateway.fake import DEFAULT_KEYS, OPERATOR_KEY, FakeWorkerClient, fake_context
+from engine_app.gateway.fake import (
+    DEFAULT_KEYS,
+    OPERATOR_KEY,
+    FakeAuthenticator,
+    FakeWorkerClient,
+    fake_context,
+)
 from engine_app.platforms.fake.clock import FakeClock
 from engine_app.worker.fake import Script
 
@@ -98,3 +104,12 @@ async def test_leaving_early_cancels_the_request() -> None:
     assert len((await worker.status()).requests) == 1
     await events.aclose()
     assert (await worker.status()).requests == ()
+
+
+def test_a_client_is_active_until_its_last_key_is_gone() -> None:
+    editor = DEFAULT_KEYS["editor-key"]
+    keys = FakeAuthenticator({"one": editor, "two": editor})
+    del keys.keys["one"]
+    assert keys.is_active("editor")
+    del keys.keys["two"]
+    assert not keys.is_active("editor")

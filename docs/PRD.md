@@ -548,7 +548,7 @@ Work moves through five milestones. Packages in the same wave do not depend on e
 | **M0 Foundation** | 0 | WP-01 | Contracts, fakes and CI are ready and frozen |
 | **M1 Prove it** | 1 | WP-02, WP-03, WP-04, WP-05, WP-06 | Policy, memory, MLX, benchmark and macOS parts work alone |
 | | 2 | WP-07 | The engine loop joins them |
-| | 3 | WP-08 | **Gate G1.** Continue, adjust or stop |
+| | 3 | WP-08 | **Gate G1.** Continue, adjust or stop. Postponed to the final tests, see section 13 |
 | **M2 Usable service** | 4 | WP-09, WP-10, WP-11, WP-12, WP-13, WP-14 | Service parts work against fakes |
 | | 5 | WP-15 | **Gate G2.** Whole service on macOS |
 | **M3 Every OS** | 6 | WP-16, WP-17, WP-18 | Second backend, Linux and Windows |
@@ -801,6 +801,8 @@ Thresholds are proposed, except the absolute time limit of G1. The owner confirm
 | **G2 Service** | The demonstration passes on macOS. Two unmodified clients work. All M2 checks pass. Everything works offline after the download |
 | **G3 Platforms** | The demonstration and both conformance suites pass on macOS, Linux and Windows. No change to `policy` was needed for a specific OS |
 | **G4 Scale** | With 64 active rows and 1,000 waiting requests simulated, p99 decision time is at most 5 ms. A 24-hour mixed run ends with memory within 2% of its starting baseline and an empty ledger |
+
+**G1 is postponed, not passed.** On 2026-12-23 the owner decided to build M2 first and to run G1 with the other heavy tests when the project is built. Where a package depends on G1, that is waived. Until G1 passes, nothing may claim that the service is faster than a simple queue or than MLX-LM.
 
 **If G1 fails.** Find out whether policy, chunk size or the backend is the cause, and allow one round of changes. If it still fails, stop, or continue only as a decision-explanation tool with a rewritten goal. Do not start M2 on hope.
 

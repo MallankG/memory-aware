@@ -117,6 +117,10 @@ class CapacityExceeded(BackendError):
     """The caller broke a limit in Capabilities. Nothing changed."""
 
 
+class PromptRejected(BackendError):
+    """The chat template refuses these messages. The client sees invalid_request."""
+
+
 class UnknownGroup(BackendError, KeyError):
     """No such group."""
 

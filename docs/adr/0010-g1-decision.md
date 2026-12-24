@@ -1,6 +1,6 @@
 # 0010 Gate G1 decision
 
-Status: **Pending: no results yet.** No benchmark has been run. This record fixes the rules in advance.
+Status: **Postponed: no gate results yet.** On 2026-12-23 the owner decided to build M2 first and to run this gate with the other heavy tests when the project is built. G1 has not passed. This record fixes the rules in advance.
 
 ## Question
 
@@ -74,13 +74,13 @@ If an answer changes a reading, change `bench/gate.py` and this record together,
 2. Allow **one** round of changes. Then repeat the full protocol into a new folder. Keep the first results.
 3. If it fails again, stop, or continue only as a decision-explanation tool with a rewritten goal.
 
-M2 does not start until this record says that G1 passed, or that the owner accepted the rewritten goal.
+The owner waived the rule that M2 waits for G1. The risk is that later work is built before the main claim is tested. Until G1 passes, nothing may claim that the engine is faster than the control or MLX-LM.
 
 ## Results
 
 | Field | Value |
 | --- | --- |
-| Speed check: T, C | |
+| Speed check: T, C | 2.42 s and 5.07 s, median of 3 runs on battery power. Not a gate result. Repeat on mains power before choosing the gap. See `bench/results/m1/raw/speed-check/` |
 | Gap, pause and pairs used | |
 | Commit | |
 | Reports given to the gate | |
