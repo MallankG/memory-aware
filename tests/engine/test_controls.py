@@ -98,8 +98,12 @@ def _bytes(mib: dict[str, int]) -> dict[PoolId, int]:
 
 
 def _settled(report: StatusReport) -> StatusReport:
-    """Without the measured memory. A control measures again, which is not a change."""
-    return replace(report, pools=tuple(replace(p, in_use=None) for p in report.pools))
+    """Without the measured memory and the peak that is computed from it.
+
+    A control measures again, which is not a change.
+    """
+    pools = (replace(p, in_use=None, projected_peak=None) for p in report.pools)
+    return replace(report, pools=tuple(pools))
 
 
 def _alone(prompt: int, output: int) -> str:
