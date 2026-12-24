@@ -25,7 +25,7 @@ from engine_app.contracts.memory import MIB
 from engine_app.contracts.platform import Platform, PlatformPlugin, PressureEvent
 from engine_app.contracts.requests import Settings
 from engine_app.gateway.auth.store import ADMIN, KeyStore, KeyStoreError
-from engine_app.worker.calibration import CalibrationStore, calibration_source
+from engine_app.worker.calibration import CalibrationStore, calibration_source, device_of
 
 GIB = 1024 * MIB
 DISK_LOW = 10 * GIB
@@ -61,7 +61,7 @@ def check_system(plugins: Mapping[str, PlatformPlugin]) -> Result:
     return Result(
         "problem",
         "; ".join(reasons) or "no adapter for this system is installed",
-        "Use a supported system: macOS 15 or newer on Apple silicon.",
+        "Use a supported system: macOS 15 or newer on Apple silicon, 64-bit Linux or Windows 11.",
     )
 
 
@@ -83,7 +83,8 @@ def check_backends(plugins: Mapping[str, BackendPlugin]) -> Result:
     return Result(
         "problem",
         "; ".join(refused) or "no model library is installed",
-        "Install a model library: uv sync --extra mlx",
+        "Install the program again. In a source checkout, run uv sync with --extra mlx on a Mac, "
+        "or with --extra llamacpp on Linux and Windows.",
     )
 
 
@@ -123,7 +124,8 @@ def check_pressure(platform: Platform, timeout_s: float = FIRST_SIGNAL_S) -> Res
         return Result(
             "warning",
             "the pressure helper is installed but gives no signal",
-            "Build it again: native/macos/build.sh. Until then the service slows down.",
+            "Install the program again, or in a source checkout run native/macos/build.sh. Until "
+            "then the service slows down.",
         )
     if level is not PressureLevel.NORMAL:
         return Result(
@@ -246,7 +248,7 @@ def check_models(
             unusable.append(copy.alias)
             continue
         model = catalog.resolve(copy.alias, copy.backend)
-        device = backends[copy.backend].probe().reason
+        device = device_of(backends[copy.backend].probe())
         if tables.find(model, calibration_source(model, device)) is None:
             unmeasured.append(copy.alias)
     if unusable:

@@ -4,7 +4,7 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from engine_app.backends.fake.backend import FAKE_MODEL
-from engine_app.cli import wiring
+from engine_app.cli import calibrate, wiring
 from engine_app.cli.main import build_app
 from engine_app.contracts.memory import MIB, UNIFIED
 from engine_app.contracts.platform import Platform
@@ -12,6 +12,7 @@ from engine_app.contracts.requests import Limits, ModelProfile, Settings
 from engine_app.memory import CalibrationTable
 from engine_app.platforms.fake.platform import FakePlatform
 from engine_app.worker.calibration import CalibrationStore
+from engine_app.worker.measuring import MeasureJob, MeasuringFailed
 
 
 def setup(budget: int, limits: Limits) -> wiring.ModelSetup:
@@ -84,3 +85,22 @@ def test_options_reach_the_wiring(
     result = run("--budget", "4096", "--config", str(file), "--backend", "fake")
     assert result.exit_code == 2 and "no such model" in result.stderr
     assert seen == [wiring.ServeOptions("coder", None, "4096", file, "fake")]
+
+
+@pytest.mark.parametrize("chosen", [None, {UNIFIED: 3072}])
+def test_the_child_knows_whether_the_user_chose_the_budget(
+    store: CalibrationStore, monkeypatch: pytest.MonkeyPatch, chosen: dict[str, int] | None
+) -> None:
+    """Only then may the budget of a GPU, which this process cannot see, be automatic."""
+    jobs: list[MeasureJob] = []
+
+    def refuse(job: MeasureJob, *_: object, **__: object) -> None:
+        jobs.append(job)
+        raise MeasuringFailed("enough")
+
+    settings = Settings("coder", budget_mib=chosen)
+    ready = wiring.ModelSetup(FAKE_MODEL, ModelProfile(), settings, {UNIFIED: 3072 * MIB})
+    monkeypatch.setattr(wiring, "model_setup", lambda *_: ready)
+    monkeypatch.setattr(calibrate, "measure_in_child", refuse)
+    assert run().exit_code == 2
+    assert jobs[0].automatic is (chosen is None)

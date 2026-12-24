@@ -17,7 +17,7 @@ from pathlib import Path
 from engine_app import discovery
 from engine_app.engine.calibration import calibrate, warm_up
 from engine_app.memory import CalibrationTable
-from engine_app.worker.calibration import calibration_source
+from engine_app.worker.calibration import calibration_source, device_of
 
 from .calibration import sizes
 from .environment import code_version, condition, machine
@@ -89,7 +89,7 @@ def _check(spec: Spec) -> None:
 def calibrate_here(spec: Spec, trace: Trace, file: Path | None = None) -> CalibrationTable:
     """Measure what this trace needs, on top of what the file already holds."""
     backend, model = create_backend(spec)
-    source = calibration_source(model, discovery.backends()[spec.backend].probe().reason)
+    source = calibration_source(model, device_of(discovery.backends()[spec.backend].probe()))
     table = CalibrationTable(source)
     if file is not None and file.exists():
         try:
@@ -141,11 +141,23 @@ def order(targets: Sequence[str], runs: int) -> list[tuple[int, str]]:
 def model_revision(path: Path) -> str:
     """Identifies local model files without naming their folder."""
     try:
+        if path.suffix == ".gguf" or any(path.glob("*.gguf")):
+            return _gguf_revision(path)
         sha = hashlib.sha256((path / "config.json").read_bytes())
         for file in sorted(path.glob("*.safetensors")):
             sha.update(f"{file.name}:{file.stat().st_size};".encode())
     except OSError as error:
         raise SetupError("the model folder has no readable config.json") from error
+    return f"files-{sha.hexdigest()[:16]}"
+
+
+def _gguf_revision(path: Path) -> str:
+    """Such a file starts with its settings and vocabulary, so there is no config.json."""
+    sha = hashlib.sha256()
+    for file in [path] if path.is_file() else sorted(path.glob("*.gguf")):
+        with file.open("rb") as data:
+            sha.update(data.read(2**20))
+        sha.update(f"{file.name}:{file.stat().st_size};".encode())
     return f"files-{sha.hexdigest()[:16]}"
 
 

@@ -123,6 +123,7 @@ export class StatusView {
     for (const id of ["overview", "pools", "waiting", "active", "groups"]) {
       byId(id).replaceChildren();
     }
+    byId("workers-section")?.remove();
     this.#notes.clear();
     this.#live.clear();
   }
@@ -144,6 +145,7 @@ export class StatusView {
     const waiting = requests.filter((r) => r.state === "queued");
     const active = requests.filter((r) => r.state !== "queued");
     this.#overview(report, waiting, active);
+    this.#workers(list(report.workers));
     this.#pools(list(report.pools));
     this.#requests("waiting", waiting, report);
     this.#requests("active", active, report);
@@ -186,6 +188,28 @@ export class StatusView {
         setText(node.children[2], more || "");
         node.children[2].hidden = !more;
       },
+      retire: () => {},
+    });
+  }
+
+  /** Only a service with several models lists its workers. The overview covers a single one. */
+  #workers(workers) {
+    if (workers.length === 0) {
+      byId("workers-section")?.remove();
+      return;
+    }
+    if (byId("workers-section") === null) {
+      byId("overview").closest("section").after(createWorkers());
+    }
+    syncList(byId("workers"), workers, {
+      key: (worker) => worker.model,
+      create: () => makeRow(WORKER_TITLES),
+      update: (row, worker) =>
+        fill(row, [
+          worker.model,
+          [label(WORKER_NAMES, worker.state), worker.state_reason ?? ""],
+          perPool(worker.share, "None"),
+        ]),
       retire: () => {},
     });
   }
@@ -274,6 +298,38 @@ export class StatusView {
   }
 }
 
+const WORKER_TITLES = ["Model", "State", "Memory share"];
+
+function createWorkers() {
+  const section = el("section");
+  section.id = "workers-section";
+  section.setAttribute("aria-labelledby", "workers-title");
+  const title = el("h3", "", "Models ");
+  title.id = "workers-title";
+  title.append(el("span", "stale-tag", "Stale"));
+  const table = el("table");
+  table.setAttribute("role", "table");
+  table.setAttribute("aria-labelledby", "workers-title");
+  const head = el("thead");
+  head.setAttribute("role", "rowgroup");
+  const row = el("tr");
+  row.setAttribute("role", "row");
+  for (const name of WORKER_TITLES) {
+    const node = el("th", "", name);
+    node.setAttribute("role", "columnheader");
+    node.scope = "col";
+    row.append(node);
+  }
+  head.append(row);
+  const body = el("tbody");
+  body.id = "workers";
+  body.setAttribute("role", "rowgroup");
+  table.append(head, body);
+  const hint = el("p", "hint", "Each model has its own share of the budget. A share is not lent to another model.");
+  section.append(title, hint, table);
+  return section;
+}
+
 function createPool(pool) {
   const node = el("li");
   node.append(el("h4", "", String(pool.id)), el("p", "hint", label(POOLS, pool.kind)));
@@ -294,6 +350,7 @@ function createPool(pool) {
     ["budget", "Budget", "Setting"],
     ["in_use", "In use", "Measured"],
     ["reserved", "Reserved", "Forecast"],
+    ["projected_peak", "Peak of the running work", "Forecast"],
     ["available", "Available", "Measured"],
     ["baseline", "In use when idle", "Measured"],
     ["total", "Total", "Machine"],

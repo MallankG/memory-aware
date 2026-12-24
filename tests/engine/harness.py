@@ -175,6 +175,7 @@ class Harness:
     limits: Limits = field(default_factory=Limits)
     policy: Policy = simple_policy
     loaded: bool = True
+    victim_order: int = 0
 
     def __post_init__(self) -> None:
         self.log: list[str] = []
@@ -195,7 +196,7 @@ class Harness:
             limits=self.limits,
         )
         if self.loaded:
-            self.engine.load(FAKE_MODEL)
+            self.engine.load(FAKE_MODEL, victim_order=self.victim_order)
             self.idle = self.backend.peek().active
 
     def _memory(self, info: ModelInfo) -> tuple[LearningModel, Ledger]:

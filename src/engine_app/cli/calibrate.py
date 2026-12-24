@@ -39,7 +39,13 @@ def register(app: typer.Typer) -> None:
             setup = wiring.model_setup(options, here)
             store = CalibrationStore(here)
             limits = setup.settings.limits
-            job = MeasureJob(setup.model, setup.budgets, limits, seconds=minutes * 60)
+            job = MeasureJob(
+                setup.model,
+                setup.budgets,
+                limits,
+                seconds=minutes * 60,
+                automatic=setup.settings.budget_mib is None,
+            )
             result = measure_in_child(
                 job,
                 None if fresh else store.read(setup.model),

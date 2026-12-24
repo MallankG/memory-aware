@@ -35,7 +35,10 @@ def port_is_free(port: int) -> bool:
 def register(app: typer.Typer) -> None:
     @app.command()
     def serve(
-        alias: Annotated[str, typer.Argument(help="Model to serve. See: engine list")],
+        alias: Annotated[
+            str | None,
+            typer.Argument(help="Model to serve. Default: the models in the settings."),
+        ] = None,
         port: Annotated[int | None, typer.Option(min=1, max=65535, help="Default: 9000.")] = None,
         budget: Annotated[
             str | None, typer.Option(help="Memory budget: auto or whole MiB.")
