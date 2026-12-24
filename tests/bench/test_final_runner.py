@@ -160,5 +160,6 @@ def test_parts_for_other_systems_do_not_need_a_mac() -> None:
 
 def test_the_24_hour_run_comes_after_speed() -> None:
     names = command.part_names()
-    assert names.index("g1_proof") < names.index("g4_load") == len(names) - 1
+    assert names.index("g1_proof") < names.index("g4_load") < names.index("g4_endurance")
+    assert names[-1] == "g4_endurance"
     assert isinstance(PartResult("a", "passed", "b").machine, Machine)

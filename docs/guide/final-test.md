@@ -10,7 +10,7 @@ The report is `bench-results/final/final-report.md`, with all values in `final-r
 
 ## Before the first start
 
-1. Install the model: `uv run engine pull coder-7b`.
+1. Install the model: `uv run engine pull coder-7b`. For the test with two models, also `uv run engine pull coder-1.5b`.
 2. Choose the time between the questions of the speed test. Read "The gap conflict" in [the G1 protocol](../../bench/results/m1/README.md), repeat its speed check on mains power, set `gap_s` in `bench/final/settings.toml`, note the choice in [ADR 0010](../adr/0010-g1-decision.md), and commit both. This has to happen before the first engine run.
 3. Connect the Mac to power, turn off Low Power Mode, close other programs, and leave the lid open.
 4. Optional: `uv run python -m bench.final --quick` tries each part. It proves nothing, and its report is in a folder of its own. Its first run also measures the memory of the model, which can take half an hour.
@@ -29,7 +29,8 @@ They run in this order. Speed comes before the 24-hour run.
 | `memory` | Does the service stay in its budget under mixed work, and give memory back? |
 | `pressure` | Overload and simulated pressure on the real model, and the pressure signal of macOS |
 | `g3_platforms` | Gate G3, from another work package |
-| `g4_load` | Gate G4 and the 24-hour run, from another work package |
+| `g4_load` | First half of gate G4: 99 of 100 decisions take at most 5 ms with 64 running and 1,000 waiting requests. Also two models with one budget, a lower budget during a review, a paused reply, and a scrape every second. Up to an hour |
+| `g4_endurance` | Second half of gate G4: 24 hours of mixed work end with the memory of the start, within 2%, and an empty ledger |
 
 A part that is not in the code yet is listed as not tested.
 
@@ -42,7 +43,7 @@ Press Ctrl-C at any time, and start the same command again to continue.
 - Finished parts are kept if the commit, the machine and the settings are the same. Otherwise they start over, and the old data stays in a folder ending in `.old-1`, `.old-2` and so on.
 - `g1_proof` also keeps every finished round. A round is one run of all three systems. An interrupted round starts again, because the systems of a pair must run under the same conditions. The report lists every round that was not used.
 - If the Mac sleeps, loses power or changes its power mode during `g1_proof`, that part stops and the others go on. Start the command again for the rest.
-- A 24-hour run starts over.
+- The 24-hour run in `g4_endurance` is one piece. After Ctrl-C, sleep or a change of the clock it starts from zero, and the report says how many runs were interrupted.
 
 | Option | Effect |
 | --- | --- |

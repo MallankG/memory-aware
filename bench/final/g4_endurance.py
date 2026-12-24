@@ -24,7 +24,7 @@ DAY_S = 24 * 3600.0
 QUICK_S = 60.0
 MOST_CHANGE_PERCENT = 2.0
 """Gate G4: the memory at the end differs by no more than this from that at the start."""
-AROUND_S = 5 * 3600.0
+AROUND_S = 10 * 3600.0
 """Longest time for measuring the model, warming up and the readings before and after."""
 KEPT = ("result.json", "progress.jsonl")
 

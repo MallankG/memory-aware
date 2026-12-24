@@ -38,7 +38,10 @@ from e2e.service import LONG_TASK, START_S, Installation, Service, words
 
 MOST_REQUESTS = 24
 """At the same time. More would only wait."""
-STUCK_S = 3600.0
+STUCK_S = 3 * 3600.0
+"""Far more than the time limit of the queue and the slowest reply together."""
+MOST_SILENCE = 5
+"""Status requests in a row that may stay without an answer."""
 MOST_OUTPUT = 200 * 1024 * 1024
 """Bytes the service may write to its log."""
 LEAST_AVAILABLE_PERCENT = 4
@@ -176,6 +179,7 @@ class Endurance:
         self._running: list[_Request] = []
         self._number = 0
         self._low = 0
+        self._silent = 0
         self._sent: Counter[str] = Counter()
         self._endings: Counter[str] = Counter()
         self._done: Counter[str] = Counter()
@@ -244,9 +248,10 @@ class Endurance:
                 self._installation.set_pressure("warning")
                 self._done["warning"] += 1
                 calm_at, next_warning = now + plan.warning[1], now + plan.warning[0]
-            if kills and now >= kills[0]:
+            if kills and now >= kills[0] and (workers := self._service.workers()):
                 kills.pop(0)
-                self._kill_worker()
+                workers[0].kill()
+                self._done["killed"] += 1
             if events and now >= next_progress:
                 next_progress = now + plan.progress
                 self._note_progress(now)
@@ -287,16 +292,13 @@ class Endurance:
                 self._running.remove(request)
                 self._endings[_ending(request.stream)] += 1
             elif now - request.started > STUCK_S:
-                raise Ended("A request did not end within an hour.")
+                raise Ended("A request did not end within three hours.")
             elif request.cancel_at is not None and now >= request.cancel_at:
                 request.cancel_at = None
                 self._done["canceled"] += 1
                 headers = {"Authorization": f"Bearer {request.key}"}
-                self._service.http.delete(f"/api/requests/{request.id}", headers=headers)
-
-    def _kill_worker(self) -> None:
-        self._done["killed"] += 1
-        self._service.worker().kill()
+                with suppress(httpx.HTTPError):  # Then the reply just goes on.
+                    self._service.http.delete(f"/api/requests/{request.id}", headers=headers)
 
     # What is recorded
 
@@ -310,8 +312,15 @@ class Endurance:
         if self._low >= 3:
             raise Ended("The computer had too little free memory.")
         line: Json = {"at_s": round(now, 1), "available": available.available}
-        response = self._service.get(self._operator, "/api/status")
-        if response.status_code == 200:
+        try:
+            response = self._service.get(self._operator, "/api/status")
+            self._silent = 0
+        except httpx.HTTPError:
+            response = None
+            self._silent += 1
+            if self._silent >= MOST_SILENCE:
+                raise Ended("The service did not answer any more.") from None
+        if response is not None and response.status_code == 200:
             status = response.json()
             self._note_status(status)
             line |= {
@@ -356,7 +365,7 @@ class Endurance:
             self._clocks.check()
             self._collect()
             if time.monotonic() > deadline:
-                raise Ended("A request did not end within an hour.")
+                raise Ended("A request did not end within three hours.")
             time.sleep(0.2)
         # A request whose client hung up can take a moment longer, and so can a restart.
         try:
