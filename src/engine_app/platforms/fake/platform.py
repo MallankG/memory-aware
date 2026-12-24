@@ -10,7 +10,7 @@ from typing import Literal
 import psutil
 
 from engine_app.contracts.enums import PressureLevel
-from engine_app.contracts.memory import MIB, UNIFIED, PoolCapacity
+from engine_app.contracts.memory import MIB, PoolCapacity
 from engine_app.contracts.platform import (
     AppPaths,
     Clock,
@@ -31,6 +31,7 @@ class FakePlatform:
         clock: Clock | None = None,
         total: int = 24 * 1024 * MIB,
         pressure_source: Literal["native", "estimated"] = "native",
+        separate_gpu: bool = False,
     ) -> None:
         self.root = root or Path(tempfile.mkdtemp(prefix="engine-fake-"))
         self.clock: Clock = clock or FakeClock()
@@ -39,6 +40,7 @@ class FakePlatform:
         """Set to None to imitate a failed reading."""
         self.process_bytes: int | None = 100 * MIB
         self._source = pressure_source
+        self._kind: Literal["host", "unified"] = "host" if separate_gpu else "unified"
         self._private: set[Path] = set()
         self._events: asyncio.Queue[PressureEvent | None] = asyncio.Queue()
         if pressure_source == "native":
@@ -59,13 +61,13 @@ class FakePlatform:
         return self._source
 
     def pools(self) -> Sequence[PoolCapacity]:
-        return (PoolCapacity(UNIFIED, "unified", self.total),)
+        return (PoolCapacity(self._kind, self._kind, self.total),)
 
     def pressure_marks(self) -> PressureMarks:
         return PressureMarks()
 
     def read_memory(self) -> MemoryReading:
-        available = {} if self.available is None else {UNIFIED: self.available}
+        available: dict[str, int] = {} if self.available is None else {self._kind: self.available}
         return MemoryReading(self.clock.monotonic(), self.process_bytes, available)
 
     async def pressure_events(self) -> AsyncIterator[PressureEvent]:
