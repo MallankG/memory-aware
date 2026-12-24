@@ -4,6 +4,8 @@ How to produce and check the evidence for gate G1 (PRD section 13). There are no
 
 The reference Mac is a MacBook Air M4 with 16 GB. All three traces use the default 7B model and the automatic budget, which is 8,192 MiB on this Mac. The gate accepts only one model for all three traces.
 
+**The final test runs steps 6 to 8 for you.** `uv run python -m bench.final` takes the gap, the pause and the number of pairs from `bench/final/settings.toml`. It keeps every finished round after an interruption, and it checks power, sleep and the commit. Instead of the pilot in step 5, it stops before the first engine run of a trace if a baseline loses a request. Steps 1 to 4 and the choice in step 5 stay yours. See `docs/guide/final-test.md`. The rest of this file explains the rules and the way by hand.
+
 ## Rules
 
 - Never look at an engine result before step 5 is committed.
