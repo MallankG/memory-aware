@@ -63,13 +63,15 @@ class BudgetControl:
         shrunk = await self._shrink(workers, shares)
         if isinstance(shrunk, Reply):
             return shrunk
-        registry.commit(budgets, shares)
+        again = budgets == registry.budgets
+        if not again:
+            registry.commit(budgets, shares)
         # What a worker did counts, not what its preview expected.
         applied = [
             shrunk.get(a, p.model_copy(update={"message": ""}))
             for a, p in zip(workers, previews, strict=True)
         ]
-        return await self._grow(workers, shares) or _merge(applied)
+        return await self._grow(workers, shares, again) or _merge(applied)
 
     async def _shrink(
         self, workers: Mapping[str, ManagedWorker], shares: Mapping[str, Share]
@@ -91,19 +93,25 @@ class BudgetControl:
                 self.registry.hold(alias, smaller)
                 done[alias] = reply
                 continue
+            kept = True
             for other in asked:
                 # Including the one that failed: only its answer may have been lost.
                 self.registry.hold(other, before[other])
-                await self._send(ApplyBudget, other, workers[other], before[other])
-            return reply
+                undo = await self._send(ApplyBudget, other, workers[other], before[other])
+                kept = kept and undo.error is None
+            text = f"{reply.message} The old budget stays."
+            if not kept:
+                text += " A model may work with less. Apply the old budget again."
+            return reply.model_copy(update={"message": text})
         return done
 
     async def _grow(
-        self, workers: Mapping[str, ManagedWorker], shares: Mapping[str, Share]
+        self, workers: Mapping[str, ManagedWorker], shares: Mapping[str, Share], again: bool
     ) -> Reply | None:
+        """`again` sends every share, because a worker may have missed it the last time."""
         failed = None
         for alias, worker in workers.items():
-            if self.registry.held(alias) == shares[alias]:
+            if self.registry.held(alias) == shares[alias] and not again:
                 continue
             self.registry.hold(alias, shares[alias])
             reply = await self._send(ApplyBudget, alias, worker, shares[alias])
@@ -113,7 +121,7 @@ class BudgetControl:
                     update={
                         "error": ErrorCode.INVALID_STATE,
                         "message": f"The new budget applies, but model {alias} did not take "
-                        "its larger share. Stop and start this model.",
+                        "its larger share and works with less. Apply the same budget again.",
                     }
                 )
         return failed

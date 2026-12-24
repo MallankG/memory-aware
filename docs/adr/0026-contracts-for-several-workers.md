@@ -27,4 +27,4 @@ Half of the critical mark is chosen, not measured. The final load test records a
 
 What remains: another program can take memory during the wait. The wait makes that risk longer by at most 2 seconds. The order is also fixed, so an earlier worker can end interactive work while a later one runs background work. Give the least important model the number 0, so that it goes first.
 
-The engine does not read `victim_order` yet. That change follows WP-21, because both edit the engine loop, and it needs a test for every rule above. Until then, one event can still cancel work in several workers.
+The gateway sends `victim_order` since WP-20, and the engine waits since WP-21, with a test for every rule above. The wait was not tested with several real workers.

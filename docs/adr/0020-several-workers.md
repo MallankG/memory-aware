@@ -53,10 +53,12 @@ No message reaches two processes at once, so a change of several workers cannot 
 | What fails | Result | Answer |
 | --- | --- | --- |
 | A preview | Nothing has changed | The error of that worker, with its blockers |
-| Taking memory back | Every worker is sent its old share again, and the old budget and generation stay | The error of that worker |
-| Sending the old share again | That worker works with less than it may use until it restarts | The same |
-| Giving more | The new budget applies. That worker keeps its smaller share until it restarts | `invalid_state`, with the name of the model |
+| Taking memory back, also if the preview was accepted | Every worker is sent its old share again, and the old budget and generation stay | The error of that worker, and that the old budget stays |
+| Sending the old share again | That worker works with less than it may use | The same, and that a model may work with less |
+| Giving more | The new budget applies. That worker works with less than it may use | `invalid_state`, with the name of the model |
 | The gateway stops halfway | Its workers stop too. The next start uses the settings file | None |
+
+A worker with too little gets its full share when it restarts, or when the operator applies the current budget again. That sends every share once more and does not raise the generation.
 
 One effect cannot be undone. A smaller share can end waiting requests that would never fit. If another worker then refuses, those requests are gone although the old budget stays. The preview before the first change makes this rare.
 

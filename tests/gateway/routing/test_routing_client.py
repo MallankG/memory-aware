@@ -355,6 +355,7 @@ async def test_a_smaller_budget_that_one_worker_does_not_confirm_is_undone(
     assert reply.error is not None and reply.generation == 1
     if outcome == "refuse":
         assert reply.error is ErrorCode.UNSAFE_BUDGET and reply.blockers == ("busy",)
+    assert reply.message.endswith("The old budget stays.")
     assert g.registry.budgets == {"unified": 1000}
     assert shares(g) == {"a": 500, "b": 500}
     assert g.fleet.machine.used == {a: {"unified": 500} for a in "ab"}
@@ -388,6 +389,27 @@ async def test_an_old_report_does_not_stop_a_budget_change() -> None:
     assert (await g.client.control(apply(600))).error is None
     assert asked == [1, 9, 1, 9]
     assert g.fleet.machine.used["a"] == {"unified": 300}
+
+
+async def test_a_share_that_was_missed_is_sent_again_with_the_same_budget() -> None:
+    g = await gateway()
+    g.workers["a"].outcomes = ["lost_before"]
+    assert (await g.client.control(apply(1200))).error is ErrorCode.INVALID_STATE
+    reply = await g.client.control(apply(1200, generation=2))
+    assert reply.error is None and reply.generation == 2, "the budget is the same"
+    assert g.fleet.machine.used == {alias: {"unified": 600} for alias in "ab"}
+
+
+async def test_an_undo_that_fails_is_reported_and_can_be_repeated() -> None:
+    g = await gateway()
+    g.workers["a"].outcomes = ["ok", "lost_before"]
+    g.workers["b"].outcomes = ["refuse"]
+    reply = await g.client.control(apply(600))
+    assert reply.error is ErrorCode.UNSAFE_BUDGET and reply.generation == 1
+    assert "The old budget stays. A model may work with less." in reply.message
+    assert g.fleet.machine.used == {"a": {"unified": 300}, "b": {"unified": 500}}
+    assert (await g.client.control(apply(1000))).error is None
+    assert g.fleet.machine.used == {alias: {"unified": 500} for alias in "ab"}
 
 
 async def test_budgets_that_are_not_allowed() -> None:
