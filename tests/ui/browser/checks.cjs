@@ -116,6 +116,27 @@ const lowContrast = (page) =>
     return { checked, problems };
   });
 
+/** Short words that are broken over two lines. */
+const brokenWords = (page) =>
+  page.evaluate(() => {
+    const found = [];
+    for (const node of document.querySelectorAll("th, button, dt, .main, .more")) {
+      const head = node.closest("thead");
+      // In the narrow layout only screen readers get the table heads.
+      if (!node.checkVisibility() || (head && getComputedStyle(head).position === "absolute")) continue;
+      for (const part of node.childNodes) {
+        for (const word of part.nodeType === 3 ? part.data.matchAll(/\S+/g) : []) {
+          const range = document.createRange();
+          range.setStart(part, word.index);
+          range.setEnd(part, word.index + word[0].length);
+          const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+          if (word[0].length <= 12 && lines.size > 1) found.push(word[0]);
+        }
+      }
+    }
+    return found;
+  });
+
 const checks = {
   async ui_01_loads_without_key_and_shows_no_data(page) {
     assert.equal(await page.locator("#connected").isVisible(), false);
@@ -533,15 +554,17 @@ const checks = {
     await report((r) => {
       Object.assign(r, { model: long, missing_sensors: [long] });
       r.requests[2].client_id = long;
+      r.requests[3].id = `req_${"0123456789abcdef".repeat(2)}`;
     });
     await setChunks([frame(long), "data: [DONE]\n\n"]);
     await connect(page);
     await send(page);
     await text(page, "#reply-state", /^Complete/);
     // Zoom makes the window smaller in CSS pixels: 1280 pixels at 200% are 640, at 400% 320.
-    for (const width of [1280, 900, 640, 320]) {
+    for (const width of [1280, 1100, 900, 640, 320]) {
       await page.setViewportSize({ width, height: 720 });
       assert.deepEqual(await overflow(page), { scrolls: false, wide: [] }, `at ${width}`);
+      assert.deepEqual(await brokenWords(page), [], `at ${width}`);
     }
     // Larger text alone, without zoom.
     await page.setViewportSize({ width: 1280, height: 720 });

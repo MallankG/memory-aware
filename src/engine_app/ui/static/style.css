@@ -185,7 +185,14 @@ button[aria-disabled="true"] {
 
 /* Tables */
 
-table { width: 100%; border-collapse: collapse; }
+/* Fixed widths: with automatic ones, a long reason squeezes the other columns until words break. */
+#status { container-type: inline-size; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.w-request, .w-tokens { width: 9rem; }
+.w-client { width: 8rem; }
+.w-class, .w-memory { width: 7rem; }
+.w-group { width: 4.5rem; }
+.w-action { width: 6.5rem; }
 th, td { padding: 0.5rem 1rem 0.5rem 0; text-align: left; vertical-align: top; }
 th { color: var(--quiet); font-size: 0.875rem; font-weight: 600; border-bottom: 1px solid var(--control); }
 tbody tr + tr td { border-top: 1px solid var(--line); }
@@ -194,7 +201,7 @@ td { font-variant-numeric: tabular-nums; }
 .empty { margin: 0; }
 
 /* Narrow windows and high zoom: each row becomes a block, with its labels beside the values. */
-@media (max-width: 56rem) {
+@container (max-width: 60em) {
   table, tbody, tr { display: block; }
   td { display: grid; grid-template-columns: 9rem 1fr; gap: 0 1rem; padding: 0.125rem 0; }
   td::before { content: attr(data-label); color: var(--quiet); font-size: 0.875rem; }
@@ -204,7 +211,7 @@ td { font-variant-numeric: tabular-nums; }
   tbody tr { padding: 0.75rem 0; }
   tbody tr + tr { border-top: 1px solid var(--line); }
 }
-@media (max-width: 24rem) {
+@container (max-width: 22em) {
   td { grid-template-columns: 1fr; }
   td > * { grid-column: 1; }
 }
