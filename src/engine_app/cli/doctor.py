@@ -61,7 +61,7 @@ def check_system(plugins: Mapping[str, PlatformPlugin]) -> Result:
     return Result(
         "problem",
         "; ".join(reasons) or "no adapter for this system is installed",
-        "Use a supported system: macOS 15 or newer on Apple silicon, or 64-bit Linux or Windows 11.",
+        "Use a supported system: macOS 15 or newer on Apple silicon, 64-bit Linux or Windows 11.",
     )
 
 
