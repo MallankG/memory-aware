@@ -435,6 +435,20 @@ const checks = {
     assert.equal(await focusedId(page), "send");
   },
 
+  async ui_03_cancel_works_right_after_the_dialog_was_closed(page) {
+    await connect(page);
+    // The browser reports the close later, when the dialog is already open again.
+    await page.evaluate(() => {
+      const button = document.querySelector('[aria-label="Cancel request req_4"]');
+      button.click();
+      document.getElementById("cancel-keep").click();
+      button.click();
+    });
+    await page.waitForTimeout(200);
+    await page.locator("#cancel-confirm").click();
+    await until(async () => (await log()).deleted[0] === "req_4", "the cancel call");
+  },
+
   async ui_03_refresh_keeps_focus_and_the_element_in_use(page) {
     await connect(page);
     await page.locator('[aria-label="Cancel request req_4"]').focus();
