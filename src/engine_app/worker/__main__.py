@@ -1,21 +1,25 @@
 """`python -m engine_app.worker`: one engine behind standard input and output."""
 
 import argparse
-import logging
+import logging.config
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
+from typing import cast
 
 from engine_app import discovery
+from engine_app.config.logs import log_config
 from engine_app.contracts.backend import BackendPlugin
 from engine_app.contracts.enums import WorkerState
 from engine_app.contracts.messages import Hello, State, encode
-from engine_app.contracts.platform import Platform
+from engine_app.contracts.platform import Platform, PlatformFactory
 from engine_app.platforms.common.system_clock import SystemClock
 from engine_app.platforms.fake.platform import FakePlatform
 
 from .host import Host
+from .late_platform import LatePlatform
 from .protocol import EXIT_REFUSED
 
 _log = logging.getLogger(__name__)
@@ -42,34 +46,39 @@ def claim_pipes() -> tuple[int, int]:
     return source, sink
 
 
-def create_platform(name: str | None) -> Platform:
+def find_platform(name: str | None) -> PlatformFactory:
     """Raise LookupError with a readable reason if no platform fits."""
     if name == FAKE:
         # Memory is simulated, but time is real, or nothing would ever expire.
-        return FakePlatform(
-            root=Path("fake-platform"), clock=SystemClock(), pressure_source="estimated"
+        return partial(
+            FakePlatform,
+            root=Path("fake-platform"),
+            clock=SystemClock(),
+            pressure_source="estimated",
         )
     reasons = []
     for found, plugin in discovery.platforms().items():
         if found == FAKE or name not in (None, found):
             continue
         if (available := plugin.probe()).ok:
-            return plugin.create()
+            return plugin.create
         reasons.append(f"{found}: {available.reason}")
     raise LookupError("; ".join(reasons) or f"there is no platform named {name!r}")
 
 
 def serve(
-    make_platform: Callable[[], Platform],
+    find: Callable[[], PlatformFactory],
     plugins: Mapping[str, BackendPlugin] | None = None,
 ) -> int:
-    """Run until the gateway is done with this process."""
+    """Run until the gateway is done with this process.
+
+    `find` raises LookupError if no platform fits, which the gateway hears at once. The platform
+    itself is created after the backend.
+    """
     source, sink = claim_pipes()
-    logging.basicConfig(
-        stream=sys.stderr, level=logging.WARNING, format="worker %(levelname)s %(message)s"
-    )
+    logging.config.dictConfig(log_config("warning"))
     try:
-        platform = make_platform()
+        create = find()
     except LookupError as error:
         reason = f"This system is not supported. {error}."
         _log.error(reason)
@@ -78,7 +87,7 @@ def serve(
     host = Host(
         source=source,
         sink=sink,
-        platform=platform,
+        platform=cast(Platform, LatePlatform(create)),
         clock=SystemClock(),
         plugins=discovery.backends() if plugins is None else plugins,
         leave=os._exit,
@@ -90,7 +99,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m engine_app.worker")
     parser.add_argument("--platform", help="default: the one that fits this system")
     name: str | None = parser.parse_args(arguments).platform
-    return serve(lambda: create_platform(name))
+    return serve(lambda: find_platform(name))
 
 
 if __name__ == "__main__":

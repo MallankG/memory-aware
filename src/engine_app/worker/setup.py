@@ -4,33 +4,32 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import engine_app.policy as policy
+from engine_app.config.budget import budget_bytes
+from engine_app.config.errors import SettingsError
 from engine_app.contracts.backend import (
     BackendPlugin,
     ModelBackend,
     ModelInfo,
-    RowSpec,
-    Tokenizer,
 )
-from engine_app.contracts.memory import MIB, PoolId
+from engine_app.contracts.memory import MIB
 from engine_app.contracts.messages import Load, ToGateway
 from engine_app.contracts.platform import Clock, Platform
 from engine_app.contracts.requests import ChatMessage, Limits, ModelRef
 from engine_app.engine import Engine, LearningModel, Ledger
+from engine_app.engine.calibration import home_pool, layout_model, warm_up
 from engine_app.memory import (
     CalibrationTable,
-    LayoutMemoryModel,
     ReservationLedger,
     safety_margin,
     synthetic_table,
 )
 
-from .budgets import BadBudget, choose_budgets
 from .calibration import CalibrationStore, calibration_source
+from .late_platform import LatePlatform
 
 FAKE = "fake"
 """The only backend that may run without measured memory."""
 _WEIGHTS = (".safetensors", ".gguf")
-_WARM_UP_TOKENS = 64
 
 
 class LoadRefused(Exception):
@@ -52,6 +51,11 @@ def prepare(
         raise LoadRefused(f"There is no backend named {model.backend!r}.")
     if not (available := plugin.probe()).ok:
         raise LoadRefused(f"The {model.backend} backend cannot run here: {available.reason}.")
+    # The backend comes first, because it alone knows whether the model runs on a separate GPU.
+    backend = plugin.create()
+    devices = backend.device_pools()
+    if isinstance(platform, LatePlatform):
+        platform = platform.settle(separate_gpu=bool(devices))
     table = None
     if model.backend != FAKE:
         table = CalibrationStore(platform).find(model, calibration_source(model, available.reason))
@@ -60,22 +64,25 @@ def prepare(
                 f"The memory use of {model.alias!r} has not been measured with this machine, "
                 f"model revision and library version. Run: engine calibrate {model.alias}"
             )
-    backend = plugin.create()
-    devices = backend.device_pools()
     pools = (*platform.pools(), *devices)
+    wanted = command.budgets
+    if wanted is not None and not wanted:
+        # Must not turn into an automatic budget, which could be the share of another worker.
+        raise LoadRefused("No memory was assigned to this model.")
     try:
-        budgets = choose_budgets(pools, command.budgets)
-    except BadBudget as error:
+        budgets = budget_bytes({p: size // MIB for p, size in (wanted or {}).items()}, pools)
+    except SettingsError as error:
         raise LoadRefused(str(error)) from None
-    # Weights live on the device if it has memory of its own.
-    home = (devices or pools)[0].id
+    home = home_pool(backend)
     if model.backend != FAKE:
         check_load_peak(model, budgets[home])
 
     def memory(info: ModelInfo) -> tuple[LearningModel, Ledger]:
         """Runs after loading and before the engine measures its idle baseline."""
-        warm_up(backend, backend.tokenizer(), limits.chunk_tokens)
-        return _memory(info, table or _invented(info, limits), home)
+        prompt = backend.tokenizer().render([ChatMessage("user", "Hello")])
+        warm_up(backend, prompt, limits.chunk_tokens)
+        model = layout_model(info, table or _invented(info, limits), home)
+        return model, ReservationLedger(model)
 
     engine = Engine(
         backend=backend,
@@ -109,25 +116,6 @@ def weight_bytes(path: Path) -> int:
         return sum(file.stat().st_size for file in files)
     except OSError:
         return 0
-
-
-def warm_up(backend: ModelBackend, tokenizer: Tokenizer, chunk_tokens: int) -> None:
-    """Run one short request, so that memory allocated once belongs to the idle baseline."""
-    prompt = tokenizer.render([ChatMessage("user", "Hello")])[:_WARM_UP_TOKENS]
-    group = 0  # The policy numbers its groups from 1.
-    backend.create_group(group)
-    backend.add_row(group, RowSpec("warm-up", tuple(prompt), 4))
-    while backend.step(group, chunk_tokens).rows:
-        pass
-    backend.destroy_group(group)
-    backend.synchronize()
-    backend.release_unused()
-
-
-def _memory(info: ModelInfo, table: CalibrationTable, home: PoolId) -> tuple[LearningModel, Ledger]:
-    cells = info.geometry.layout == "cells"
-    model = LayoutMemoryModel(info.geometry, table, home if cells else None)
-    return model, ReservationLedger(model)
 
 
 def _invented(info: ModelInfo, limits: Limits) -> CalibrationTable:
