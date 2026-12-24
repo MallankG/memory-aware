@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 from backends.llamacpp.tiny_gguf import write_gguf
 
@@ -32,6 +33,8 @@ def library(monkeypatch: pytest.MonkeyPatch) -> Any:
     if importlib.util.find_spec("llama_cpp") is None:
         pytest.skip(MISSING)
     native: Any = importlib.import_module("engine_app.backends.llamacpp.native")
+    # Gives one compute thread. More would make the tests many times slower on a busy machine.
+    monkeypatch.setattr(psutil, "cpu_count", lambda logical=True: 1)
     if not ON_GPU:
         monkeypatch.setattr(native, "cuda_device", lambda: None)
     return native
