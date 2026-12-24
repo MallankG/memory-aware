@@ -104,6 +104,8 @@ class Device:
     name: str
     pci_id: str | None
     handle: int
+    model: str = "unknown GPU"
+    total: int = 0
 
 
 class _Props(ctypes.Structure):
@@ -145,7 +147,13 @@ def cuda_device() -> Device | None:
         if name.startswith("CUDA"):
             props = _Props()
             describe(handle, ctypes.byref(props))
-            return Device(name, props.device_id.decode() if props.device_id else None, handle)
+            return Device(
+                name,
+                props.device_id.decode() if props.device_id else None,
+                handle,
+                (props.description or b"unknown GPU").decode(errors="replace"),
+                props.memory_total,
+            )
     return None
 
 
