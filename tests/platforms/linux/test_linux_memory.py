@@ -45,6 +45,16 @@ class TestLimit:
         container_v2(machine, 4 * GIB)
         assert total(machine) == 4 * GIB
 
+    def test_plt_03_version_2_container_that_sees_the_groups_of_the_host(
+        self, machine: Machine
+    ) -> None:
+        machine.join("0::/system.slice/docker-3f2a.scope\n", MOUNT_V2)
+        machine.write(f"{V2}/memory.stat", stat_v2())  # The top group has no limit or usage.
+        machine.group_v2(f"{V2}/system.slice")
+        machine.group_v2(f"{V2}/system.slice/docker-3f2a.scope", 4 * GIB, used=1 * GIB)
+        assert total(machine) == 4 * GIB
+        assert available(machine) == 3 * GIB
+
     def test_plt_03_container_on_version_1(self, machine: Machine) -> None:
         """Without a namespace, the mount shows the container's group only."""
         path = "/docker/3f2a"

@@ -39,7 +39,9 @@ def used_in_group() -> int:
     groups = memory_groups(files)
     assert groups is not None
     name = "memory.usage_in_bytes" if groups.version == 1 else "memory.current"
-    used = files.number(f"{groups.folders[-1]}/{name}")
+    # The innermost group is the container's. With the host's namespace, the outermost visible
+    # one is the root of the machine, which reports no usage.
+    used = files.number(f"{groups.folders[0]}/{name}")
     assert used is not None
     return used
 
