@@ -20,7 +20,7 @@ from engine_app.contracts.requests import ChatMessage, Limits, ModelRef
 from engine_app.engine.calibration import calibrate_service, warm_up
 from engine_app.memory import CalibrationTable
 
-from .calibration import calibration_source
+from .calibration import calibration_source, device_of
 
 _STOP_WAIT_S = 5.0
 
@@ -83,7 +83,7 @@ def measure(
     plugin = discovery.backends().get(job.model.backend)
     if plugin is None or not (available := plugin.probe()).ok:
         raise MeasuringFailed(f"The {job.model.backend} backend is not available here.")
-    source = calibration_source(job.model, available.reason)
+    source = calibration_source(job.model, device_of(available))
     if table is None:
         table = CalibrationTable(source)
     check_source(table, source)
