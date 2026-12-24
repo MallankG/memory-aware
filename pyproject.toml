@@ -3,6 +3,8 @@ name = "memory-aware-engine"
 version = "0.1.0"
 description = "Local inference service that shares one language model fairly within a memory budget"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE.md"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "fastapi==0.168.4",

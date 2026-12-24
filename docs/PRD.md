@@ -826,7 +826,7 @@ Thresholds are proposed, except the absolute time limit of G1. The owner confirm
 | Linux and Windows test machines | WP-16 | One NVIDIA GPU with 12 GB or more on each |
 | The two real clients | WP-10 | One editor extension and one chat app. Record their actual requests first |
 | MLX CUDA as a second Linux option | WP-16 | Add it only if it passes conformance and is clearly faster |
-| Project license | WP-25 | Check compatibility with bundled libraries and model licenses |
+| Project license | WP-25 | Decided 2026-12-24: Apache 2.0. The models in the catalog use it too, it includes a patent grant, and the licenses of the Python dependencies allow it. The texts for bundled libraries are still missing, see ADR 0029 |
 
 ### Starting versions
 
