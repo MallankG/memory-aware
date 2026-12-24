@@ -127,14 +127,14 @@ const checks = {
     await connect(page);
     const overview = await page.locator("#overview").innerText();
     assert.match(overview, /Slowed down/);
-    assert.match(overview, /low on memory, so nothing new starts/);
+    assert.match(overview, /Memory is low\. New work waits/);
     assert.match(overview, /Estimated from memory readings/);
-    assert.match(overview, /swap/);
+    assert.match(overview, /Memory used by the engine/);
     assert.match(overview, /3 requests/);
-    assert.match(overview, /2: There is not enough free memory in the budget/);
+    assert.match(overview, /2: Waiting for memory\. It starts when/);
     assert.match(overview, /1: wait_padding/, "a reason without text shows its code");
     const row = await page.locator('#waiting tr[data-key="req_3"]').innerText();
-    assert.match(row, /There is not enough free memory/);
+    assert.match(row, /Waiting for memory/);
     assert.match(row, /wait_memory/);
     assert.match(row, /3,484 MiB/);
     const facts = await page.locator('#pools > li[data-key="gpu0"] .facts > div').allInnerTexts();
@@ -157,6 +157,19 @@ const checks = {
     assert.deepEqual(slanted, [...reserved, ...peaks, "231 MiB", "0.0%", "63 MiB", "16.7%"]);
     assert.equal(await page.locator("#active tr").count(), 2);
     assert.match(await page.locator("#groups").innerText(), /Paused/);
+  },
+
+  async ui_01_without_a_worker_report_nothing_looks_like_zero(page) {
+    await fetch(`${address}/test/no-report`, { method: "POST" });
+    await connect(page);
+    await text(page, "#freshness", /^The worker has not sent a report\. Checked \d s ago\.$/);
+    const overview = await page.locator("#overview").innerText();
+    assert.match(overview, /Loading the model/);
+    assert.match(overview, /Active\s+unknown\s+Waiting\s+unknown/i);
+    assert.doesNotMatch(overview, /Estimated|0 requests/);
+    for (const part of ["pools", "waiting", "active", "groups"]) {
+      await text(page, `#${part}-empty`, /^Unknown\./);
+    }
   },
 
   async ui_01_shows_every_worker_state(page) {
@@ -290,7 +303,7 @@ const checks = {
     await setChunks([wait], { hold_chat: true });
     await connect(page);
     await send(page, "Marker?");
-    await text(page, "#reply-state", /Waiting in the queue\. There is not enough free memory/);
+    await text(page, "#reply-state", /^Waiting for memory\. It starts when/);
     const rest = [frame("Hel"), frame("lo"), frame("", "stop"), "data: [DONE]\n\n"];
     await setChunks([wait, ...rest], { hold_chat: false });
     await text(page, "#reply-state", /^Complete\.$/);
@@ -387,7 +400,12 @@ const checks = {
     await page.keyboard.press("Enter");
     await until(async () => (await log()).deleted[0] === "req_4", "the cancel call");
     assert.equal(await focusedName(), "Cancel request req_4");
-    await text(page, '#waiting tr[data-key="req_4"]', /Canceling/);
+    await text(page, '#waiting tr[data-key="req_4"]', /Canceling\./);
+    await set({ cancel_ends_at_once: true });
+    await page.keyboard.press("Enter");
+    await tabTo(page, "#cancel-confirm");
+    await page.keyboard.press("Enter");
+    await text(page, '#waiting tr[data-key="req_4"]', /Canceled\./);
     await tabTo(page, "#chat-message");
     await page.keyboard.type("Hello");
     await tabTo(page, "#send");

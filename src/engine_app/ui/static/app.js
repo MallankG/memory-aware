@@ -3,7 +3,7 @@
 import { announce, byId, setText } from "./dom.js";
 import { Playground } from "./playground.js";
 import { Poller, cleanKey, errorMessage, request } from "./poller.js";
-import { StatusView, reasonText, workerName } from "./status.js";
+import { StatusView, hasReport, reasonText, workerName } from "./status.js";
 
 let report = null;
 let canceling = null;
@@ -39,7 +39,9 @@ function showFreshness() {
   const outdated = stale || (age === null && error !== "");
   const line = [];
   if (age === null) line.push(error ? "No status yet." : "Waiting for the first status.");
-  else if (stale) line.push(`Stale. These numbers are ${duration(age)} old.`);
+  else if (!hasReport(report) && !stale) {
+    line.push(`The worker has not sent a report. Checked ${duration(age)} ago.`);
+  } else if (stale) line.push(`Stale. These numbers are ${duration(age)} old.`);
   else line.push(`Updated ${duration(age)} ago.`);
   if (error) line.push(error);
   else if (stale && !paused && !poller.busy) line.push("The service has no newer report.");
@@ -132,8 +134,12 @@ async function cancel(id) {
   tell("Canceling.");
   try {
     const response = await request(`/api/requests/${encodeURIComponent(id)}`, poller.key, { method: "DELETE" });
-    if (!response.ok) tell(await errorMessage(response));
-    else if (response.status === 200) tell("It had already finished.");
+    if (!response.ok) {
+      tell(await errorMessage(response));
+    } else if (response.status === 200) {
+      const { state } = await response.json();
+      tell(state === "canceled" ? "Canceled." : "It had already ended.");
+    }
     poller.refresh();
   } catch {
     tell("Not canceled. The service cannot be reached.");

@@ -136,6 +136,7 @@ export class Playground {
   #waiting(comment) {
     if (!/^queued\b/.test(comment)) return;
     const code = /\breason=(\S+)/.exec(comment)?.[1];
-    this.#state(code ? `Waiting in the queue. ${this.#explain(code)}` : "Waiting in the queue.", "busy");
+    const why = code ? this.#explain(code) : "";
+    this.#state(/^Waiting/.test(why) ? why : `Waiting in the queue. ${why}`.trim(), "busy");
   }
 }

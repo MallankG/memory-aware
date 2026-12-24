@@ -34,6 +34,11 @@ const SOURCES = {
   native: "Reported by the operating system.",
   estimated: "Estimated from memory readings.",
 };
+const SENSORS = {
+  available_memory: "Available memory",
+  process_memory: "Memory used by the engine",
+  pressure: "Pressure signal",
+};
 const REQUEST_STATES = {
   validating: "Checking the request",
   prefill: "Reading the prompt",
@@ -46,6 +51,9 @@ const POOLS = {
   host: "System memory",
   cells: "Cache set aside when the model loaded",
 };
+
+/** The gateway answered for a worker that sent nothing. Empty lists then mean "unknown". */
+export const hasReport = (report) => report.report_age_s !== null;
 
 const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 const count = (value) => (isNumber(value) ? value.toLocaleString("en-US") : UNKNOWN);
@@ -124,6 +132,15 @@ export class StatusView {
     const requests = list(report.requests).filter((r) => !FINAL.has(r.state));
     this.#live = new Map(requests.map((r) => [String(r.id), r]));
     for (const id of this.#notes.keys()) if (!this.#live.has(id)) this.#notes.delete(id);
+    const known = hasReport(report);
+    for (const [id, text] of [
+      ["pools-empty", "No capacity reported yet."],
+      ["waiting-empty", "No request is waiting."],
+      ["active-empty", "No request is active."],
+      ["groups-empty", "No group is active."],
+    ]) {
+      setText(byId(id), known ? text : "Unknown. The worker has not sent a report.");
+    }
     const waiting = requests.filter((r) => r.state === "queued");
     const active = requests.filter((r) => r.state !== "queued");
     this.#overview(report, waiting, active);
@@ -134,7 +151,10 @@ export class StatusView {
   }
 
   #overview(report, waiting, active) {
-    const missing = list(report.missing_sensors);
+    const missing = list(report.missing_sensors).map((name) => label(SENSORS, name));
+    const known = hasReport(report);
+    const total = (found) =>
+      known ? `${count(found.length)} ${found.length === 1 ? "request" : "requests"}` : UNKNOWN;
     const reasons = new Map();
     for (const { reason } of waiting) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
     const why = [...reasons].map(([code, number]) =>
@@ -142,11 +162,11 @@ export class StatusView {
     const facts = [
       ["Worker", label(WORKER, report.state), report.state_reason && explain(report, report.state_reason)],
       ["Model", report.model ?? "None loaded"],
-      ["Memory pressure", label(PRESSURE, report.pressure), label(SOURCES, report.pressure_source)],
+      ["Memory pressure", label(PRESSURE, report.pressure), known && label(SOURCES, report.pressure_source)],
       ["Missing sensors", missing.length ? missing.join(", ") : "None",
         missing.length ? "Values from these sensors are unknown." : ""],
-      ["Active", `${count(active.length)} ${active.length === 1 ? "request" : "requests"}`],
-      ["Waiting", `${count(waiting.length)} ${waiting.length === 1 ? "request" : "requests"}`, why.join("\n")],
+      ["Active", total(active)],
+      ["Waiting", total(waiting), why.join("\n")],
     ];
     const alarm = {
       Worker: { critical: "bad", failed: "bad", ready: "" }[report.state] ?? "warn",

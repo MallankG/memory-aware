@@ -44,12 +44,12 @@ _REVIEW = RequestStatus(
 )
 REPORT = StatusReport(
     state=WorkerState.CONSTRAINED,
-    state_reason="wait_pressure",
+    state_reason="Memory is low. New work waits in the queue.",
     model="coder",
     generation=1,
     pressure=PressureLevel.CONSTRAINED,
     pressure_source="estimated",
-    missing_sensors=("swap",),
+    missing_sensors=("process_memory",),
     pools=(
         PoolStatus(
             id=UNIFIED,
@@ -110,17 +110,33 @@ REPORT = StatusReport(
     ),
 )
 REASONS = {
-    "wait_memory": "There is not enough free memory in the budget.",
-    "wait_pressure": "The computer is low on memory, so nothing new starts.",
-    "admitted_join": "It joined a running group.",
-    "admitted_new_group": "It started its own group.",
+    "wait_memory": (
+        "Waiting for memory. It starts when running requests finish and free enough. "
+        "A shorter prompt or a lower reply limit needs less."
+    ),
+    "admitted_join": "Started. It shares a group with other requests of the same class.",
+    "admitted_new_group": "Started in a group of its own.",
 }
 """Has no text for wait_padding on purpose."""
 
 
-def recorded_status() -> dict[str, Any]:
-    body: dict[str, Any] = json.loads(to_json(REPORT))
-    return {**body, "report_age_s": 0.2, "queue": [], "decisions": [], "reasons": REASONS}
+WITHOUT_REPORT = StatusReport(
+    state=WorkerState.LOADING,
+    state_reason="The model is loading.",
+    model="coder",
+    generation=0,
+    pressure=PressureLevel.UNKNOWN,
+    pressure_source="estimated",
+    missing_sensors=("available_memory", "process_memory", "pressure"),
+)
+
+
+def recorded_status(report: StatusReport = REPORT, age_s: float | None = 0.2) -> dict[str, Any]:
+    """GET /api/status as docs/handoff/WP-13.md describes it. The page ignores the queue part."""
+    body: dict[str, Any] = json.loads(to_json(report))
+    waiting = [r for r in body["requests"] if r["state"] == "queued"]
+    queue = {"waiting": len(waiting), "requests": waiting}
+    return {**body, "report_age_s": age_s, "queue": queue, "decisions": [], "reasons": REASONS}
 
 
 @dataclass(slots=True)
@@ -133,6 +149,7 @@ class Service:
     hold_chat: bool = False
     """Keep the stream open after the last chunk."""
     chat_error: ErrorCode | None = None
+    cancel_ends_at_once: bool = False
     running: int = 0
     log: dict[str, Any] = field(
         default_factory=lambda: {
@@ -180,7 +197,9 @@ class Service:
             if refusal := refuse(request, OPERATOR_KEY):
                 return refusal
             self.log["deleted"].append(request_id)
-            return JSONResponse({}, status_code=202)
+            done = self.cancel_ends_at_once
+            body = {"id": request_id, "state": "canceled" if done else "decode"}
+            return JSONResponse(body, status_code=200 if done else 202)
 
         @app.get("/v1/models")
         async def models(request: Request) -> Response:
@@ -206,6 +225,11 @@ class Service:
                 elif name == "chat_error":
                     value = ErrorCode(value)
                 setattr(self, name, value)
+            return JSONResponse({})
+
+        @app.post("/test/no-report")
+        async def drop_report() -> Response:
+            self.status = recorded_status(WITHOUT_REPORT, None)
             return JSONResponse({})
 
         @app.get("/test/log")
