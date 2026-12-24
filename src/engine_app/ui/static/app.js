@@ -1,5 +1,6 @@
 // Connects the parts of the page. The keys live in variables and input fields, nowhere else.
 
+import { mountControls } from "/ui/controls/controls.js";
 import { announce, byId, setText } from "./dom.js";
 import { Playground } from "./playground.js";
 import { Poller, cleanKey, errorMessage, request } from "./poller.js";
@@ -11,6 +12,10 @@ let wasStale = false;
 
 const view = new StatusView({ askCancel, inUse: (id) => canceling !== null && canceling === id });
 const poller = new Poller({ onReport, onChange: showFreshness, onRefused });
+const controls = mountControls(byId("controls"), {
+  request: (path, options) => request(path, poller.key, options),
+  onChange: () => poller.refresh(),
+});
 new Playground({
   fallbackKey: () => poller.key,
   explain: (code) => reasonText(report ?? {}, code),
@@ -25,6 +30,7 @@ function duration(seconds) {
 
 function onReport(next) {
   view.render(next);
+  controls.update(next);
   byId("report").hidden = false;
   if (report === null) {
     announce(`Status loaded. Worker: ${workerName(next.state)}.`);
@@ -69,6 +75,7 @@ function disconnect(message) {
   byId("cancel-dialog").close();
   poller.stop();
   view.clear();
+  controls.clear();
   report = null;
   wasStale = false;
   byId("connected").hidden = true;

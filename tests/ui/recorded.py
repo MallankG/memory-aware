@@ -25,6 +25,7 @@ from engine_app.contracts.errors import ApiError, ErrorCode
 from engine_app.contracts.memory import MIB, UNIFIED
 from engine_app.contracts.status import GroupStatus, PoolStatus, RequestStatus, StatusReport
 from engine_app.gateway.factory import error_response
+from engine_app.ui import controls
 from engine_app.ui.routes import register
 
 OPERATOR_KEY = "operator-key"
@@ -166,6 +167,7 @@ class Service:
     def app(self) -> FastAPI:
         app = FastAPI(openapi_url=None)
         register(app)
+        controls.register(app)
 
         def refuse(request: Request, *keys: str) -> JSONResponse | None:
             self.log["urls"].append(str(request.url))
