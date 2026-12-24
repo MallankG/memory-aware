@@ -1,9 +1,8 @@
 from pathlib import Path
 
 import pytest
-from click.testing import Result
 from config.private_platform import PrivatePlatform
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from engine_app import discovery
 from engine_app.cli.main import build_app

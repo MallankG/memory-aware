@@ -5,9 +5,10 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
-from fastapi import Request
-from openai import AsyncOpenAI
+from fastapi import FastAPI, Request
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
 from engine_app.contracts.errors import ApiError, ErrorCode
 from engine_app.contracts.requests import ModelRef
@@ -21,7 +22,7 @@ PORT = 9123
 
 
 @pytest.fixture
-async def http() -> AsyncIterator[httpx.AsyncClient]:
+def app() -> FastAPI:
     context = fake_context(FakeClock(), ModelRef("coder", "fake", Path("x"), "0"))
     app = create_app(replace(context, port=PORT))
 
@@ -46,6 +47,11 @@ async def http() -> AsyncIterator[httpx.AsyncClient]:
     async def known() -> None:
         raise ApiError(ErrorCode.QUEUE_FULL, "Full.")
 
+    return app
+
+
+@pytest.fixture
+async def http(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url=f"http://127.0.0.1:{PORT}") as c:
         yield c
@@ -110,9 +116,11 @@ async def test_sec_01_foreign_pages_are_refused(http: httpx.AsyncClient, origin:
         assert not [h for h in response.headers if h.startswith("access-control")]
 
 
-async def test_sec_01_the_openai_client_works(http: httpx.AsyncClient) -> None:
+async def test_sec_01_the_openai_client_works(app: FastAPI) -> None:
     client = AsyncOpenAI(
-        api_key="editor-key", base_url=f"http://localhost:{PORT}/test/v1", http_client=http
+        api_key="editor-key",
+        base_url=f"http://localhost:{PORT}/test/v1",
+        http_client=DefaultAsyncHttpxClient(transport=httpx2.ASGITransport(app=app)),
     )
     answer = await client.chat.completions.create(
         model="coder", messages=[{"role": "user", "content": "hi"}]

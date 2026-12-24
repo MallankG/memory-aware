@@ -1,6 +1,7 @@
 """Checks bearer keys against the key file, which other processes may change."""
 
 import hmac
+import threading
 
 from engine_app.contracts.errors import ApiError, ErrorCode
 from engine_app.contracts.gateway import Principal
@@ -19,6 +20,8 @@ class KeyAuthenticator:
     def __init__(self, store: KeyStore) -> None:
         self._store = store
         self._known: tuple[_Stamp, Entries] = (None, {})
+        """Replaced as one value, so no thread sees a new stamp with old entries."""
+        self._reloading = threading.Lock()
 
     def authenticate(self, token: str | None) -> Principal:
         if not token:
@@ -56,12 +59,21 @@ class KeyAuthenticator:
 
     def _current(self) -> Entries:
         stamp, entries = self._known
-        now = self._stamp()
-        if now != stamp:
-            # Taken before reading, so a change in between is noticed the next time.
-            entries = self._store.read(_READ_TIMEOUT_S)
-            self._known = (now, entries)
-        return entries
+        if self._stamp() == stamp:
+            return entries
+        # One thread reloads. The others wait for it instead of queuing for the file.
+        if not self._reloading.acquire(timeout=_READ_TIMEOUT_S):
+            raise KeyStoreError("The key file is busy.")
+        try:
+            stamp, entries = self._known
+            now = self._stamp()
+            if now != stamp:
+                # Taken before reading, so a change in between is noticed the next time.
+                entries = self._store.read(_READ_TIMEOUT_S)
+                self._known = (now, entries)
+            return entries
+        finally:
+            self._reloading.release()
 
     def _stamp(self) -> _Stamp:
         """Changes whenever the file is replaced."""

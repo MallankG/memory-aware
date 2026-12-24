@@ -64,13 +64,13 @@ def test_sec_04_the_marker_is_nowhere(gateway: Gateway, tmp_path: Path) -> None:
         return http.post("/test/chat", json=body, headers={**headers, **more})
 
     assert chat().text == f"{MARKER} text"
-    assert chat("logged").status_code == 200
     assert MARKER not in chat("before").text
     with pytest.raises(httpx.RemoteProtocolError):
         chat("during")
-    # Uvicorn's own settings cannot hide what asyncio reports. Ours can.
+    # Text that a route or asyncio logs itself is hidden by our settings only.
     safe = gateway.process.args[-1] == "safe"  # type: ignore[index]
     if safe:
+        assert chat("logged").status_code == 200
         assert chat("task").status_code == 200
         assert http.get(f"/{MARKER}?q={MARKER}", headers=headers).status_code == 404
     assert chat(Origin=f"http://{MARKER}").status_code == 400
@@ -88,8 +88,9 @@ def test_sec_04_the_marker_is_nowhere(gateway: Gateway, tmp_path: Path) -> None:
     assert gateway.output in files and store.path in files
     every = "\n".join(p.read_text(errors="replace") for p in files)
     log = gateway.output.read_text(errors="replace")
-    assert "ValueError" in log and "handled" in log if safe else "ValueError" in log
+    assert "A route failed: ValueError" in log
     if safe:
+        assert "handled" in log
         assert "a request of" in log, "debug messages were on"
         assert "Task exception was never retrieved" in log
         assert str(tmp_path) not in log and "site-packages" not in log

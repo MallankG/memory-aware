@@ -155,6 +155,29 @@ def test_reading_while_others_write(store: KeyStore) -> None:
         assert all(reader.result() for reader in readers)
 
 
+def test_sec_03_many_threads_meet_a_changed_file(store: KeyStore) -> None:
+    """FastAPI calls authenticate() from a thread pool."""
+    keys, threads = KeyAuthenticator(store), 16
+    together = threading.Barrier(threads)
+
+    def check(old: str, old_client: str, new: str) -> str:
+        together.wait(30)
+        assert refused(keys, old) is ErrorCode.INVALID_KEY and not keys.is_active(old_client)
+        client = keys.authenticate(new).client_id
+        assert keys.is_active(client)
+        return client
+
+    old = store.create("editor", NORMAL)
+    old_client = keys.authenticate(old).client_id
+    with ThreadPoolExecutor(threads) as pool:
+        for _ in range(10):
+            store.revoke("editor")
+            new = store.create("editor", NORMAL)
+            found = [pool.submit(check, old, old_client, new) for _ in range(threads)]
+            (new_client,) = {each.result() for each in found}
+            old, old_client = new, new_client
+
+
 @pytest.mark.parametrize(
     "name", ["", "a b", "a#2", "../x", "x" * 65, "-x", "mek_" + "a" * 43, "operator", "Operator"]
 )
