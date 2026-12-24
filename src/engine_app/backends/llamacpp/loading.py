@@ -133,7 +133,9 @@ def _create(model: native.Model, cells: int) -> native.Context:
         model,
         cells,
         sequences=MAX_ROWS_PER_GROUP * MAX_GROUPS,
-        threads=psutil.cpu_count(logical=False) or 1,
+        # The threads wait for each other in busy loops. With one per core, a single other
+        # program can slow every step down many times.
+        threads=max(1, (psutil.cpu_count(logical=False) or 1) - 1),
     )
 
 

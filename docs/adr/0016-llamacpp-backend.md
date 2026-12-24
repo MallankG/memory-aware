@@ -84,7 +84,7 @@ Without this, the tests of this backend are skipped in CI.
 | Compiler | Needs C and C++ compilers. CMake and Ninja come from PyPI if missing. The three runner images include compilers |
 | Time | About 5 minutes here, twice, with 2 compiler jobs on 4 shared cores (5:26 with the default, 4:59 with the setting above). The runners were not measured |
 | Cache | `setup-uv` keeps wheels that were built from source, with a key that contains `uv.lock`. So only the first run after a lock change should compile |
-| `GGML_NATIVE=OFF` | By default the library is built for the processor of the build machine. A cached copy could then crash on another runner |
+| `GGML_NATIVE=OFF` | All tests of this backend also passed on a build with this setting. By default the library is built for the processor of the build machine. A cached copy could then crash on another runner |
 
 Unknown until it runs: the time on each runner, and whether the long paths inside the archive are a problem on Windows. If the build proves too slow, use a separate job for this backend so that the other checks stay fast.
 
