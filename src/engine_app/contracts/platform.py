@@ -86,10 +86,20 @@ class Platform(Protocol):
         ...
 
 
+class PlatformFactory(Protocol):
+    def __call__(self, *, separate_gpu: bool = False) -> Platform:
+        """With `separate_gpu`, system memory is the pool "host" instead of "unified".
+
+        Only the backend knows this, so the worker passes `bool(backend.device_pools())`.
+        An installed GPU does not prove that the model runs on it.
+        """
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class PlatformPlugin:
     """Defined as PLUGIN in platforms/<name>/plugin.py, which must import on every system."""
 
     name: str
     probe: Callable[[], Availability]
-    create: Callable[[], Platform]
+    create: PlatformFactory
