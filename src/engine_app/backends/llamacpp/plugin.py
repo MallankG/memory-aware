@@ -8,8 +8,7 @@ def probe() -> Availability:
     if importlib.util.find_spec("llama_cpp") is None:
         return Availability(
             False,
-            "llama-cpp-python is not installed. With a C++ compiler, run: "
-            "uv sync --extra llamacpp",
+            "llama-cpp-python is not installed. With a C++ compiler, run: uv sync --extra llamacpp",
         )
     try:
         # A missing CUDA runtime shows up here, as one of several error types.

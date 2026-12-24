@@ -119,7 +119,9 @@ class LlamaCppBackend:
             raise CapacityExceeded("too many rows in the group")
         if not row.prompt or row.max_output_tokens < 1:
             raise CapacityExceeded("a row needs a prompt and an output limit")
-        new = _Row(row, self._free[-1], native.Sampler(row.sampling.temperature, row.sampling.top_p))
+        new = _Row(
+            row, self._free[-1], native.Sampler(row.sampling.temperature, row.sampling.top_p)
+        )
         if new.positions > loaded.context_tokens:
             raise CapacityExceeded("the row exceeds the model context")
         # Running out of cells in the middle of a reply would cost a whole group.

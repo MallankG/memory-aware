@@ -59,7 +59,8 @@ class _Log:
 
     @contextmanager
     def record(self) -> Iterator[list[str]]:
-        self._lines = lines = []
+        lines: list[str] = []
+        self._lines = lines
         try:
             yield lines
         finally:
@@ -108,7 +109,7 @@ class Device:
 class _Props(ctypes.Structure):
     """`ggml_backend_dev_props`, which the Python package does not define."""
 
-    _fields_ = [  # noqa: RUF012
+    _fields_ = [
         ("name", ctypes.c_char_p),
         ("description", ctypes.c_char_p),
         ("memory_free", ctypes.c_size_t),

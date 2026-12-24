@@ -42,7 +42,9 @@ def model_file(path: Path) -> Path:
     if path.is_file():
         return path
     files = sorted(path.glob("*.gguf"))
-    first = [f for f in files if not re.search(r"-\d{5}-of-\d{5}$", f.stem) or "-00001-of-" in f.stem]
+    first = [
+        f for f in files if not re.search(r"-\d{5}-of-\d{5}$", f.stem) or "-00001-of-" in f.stem
+    ]
     if len(first) != 1:
         raise BackendError(f"the model folder must hold one GGUF model, not {len(first)}")
     return first[0]
@@ -62,13 +64,11 @@ def headroom(budget: int) -> int:
 
 
 def choose_cells(budget: int | None, fixed: int, bytes_per_token: int) -> int:
+    """The most cells beside `fixed` bytes. Can be too few to be useful."""
     if budget is None:
         return MOST_CELLS
     free = budget - headroom(budget) - fixed
-    cells = min(MOST_CELLS, free // bytes_per_token) // native.CELL_STEP * native.CELL_STEP
-    if cells < FEWEST_CELLS:
-        raise AllocationFailed("the budget leaves no room for a cache beside the model")
-    return cells
+    return min(MOST_CELLS, max(0, free) // bytes_per_token) // native.CELL_STEP * native.CELL_STEP
 
 
 def load_local(
@@ -87,6 +87,8 @@ def load_local(
         fixed = weights + (0 if gpu else PROCESS_ALLOWANCE)
         cells = choose_cells(budget, fixed, per_token)
         while True:
+            if cells < FEWEST_CELLS:
+                raise AllocationFailed("the budget leaves no room for a cache beside the model")
             context = _create(model, cells)
             try:
                 buffers = {**model.buffers, **context.buffers}
@@ -105,7 +107,9 @@ def load_local(
             if fitting >= cells:
                 break
             context.close()
-            cells = fitting
+            # A smaller cache also needs smaller working buffers, so do not give up at once.
+            smaller = cells // 2 // native.CELL_STEP * native.CELL_STEP
+            cells = fitting if fitting >= FEWEST_CELLS else smaller
     except BaseException:
         model.free()
         raise
@@ -133,9 +137,7 @@ def _create(model: native.Model, cells: int) -> native.Context:
     )
 
 
-def split(
-    buffers: dict[tuple[str, str], int], device: native.Device | None
-) -> tuple[int, int]:
+def split(buffers: dict[tuple[str, str], int], device: native.Device | None) -> tuple[int, int]:
     """Bytes in the pool of the cache, and in system memory beside it."""
     total = sum(buffers.values())
     if device is None:
