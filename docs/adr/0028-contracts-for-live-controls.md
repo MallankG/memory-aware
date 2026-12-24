@@ -23,4 +23,4 @@ first = 1 + ((starts - 1) % 1000) * 1,000,000
 - The remainder keeps group IDs below 1,000,000,000, the size of the block that the router gives each process (0020). A range is used again only after 1,000 restarts.
 - Group versions still start at 1. The group ID already tells old groups from new ones.
 
-Both fields have defaults and an old worker ignores them, so `PROTOCOL_VERSION` stays 1. The engine and the supervisor do not use them yet. That is part of the WP-21 wiring, with a test for an edit that arrives after a restart.
+Both fields have defaults and an old worker ignores them, so `PROTOCOL_VERSION` stays 1. The supervisor sends them since WP-20, and the engine uses them since WP-21.

@@ -61,6 +61,7 @@ REPORT = StatusReport(
             in_use=2040 * MIB,
             reserved=294 * MIB,
             available=5120 * MIB,
+            projected_peak=2600 * MIB,
         ),
         PoolStatus(
             id="gpu0",
