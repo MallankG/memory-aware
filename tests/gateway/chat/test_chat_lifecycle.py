@@ -11,7 +11,7 @@ from gateway.chat.chat_harness import MARKER, Call, body, events, steered, text_
 
 from engine_app.contracts.enums import ReasonCode, RequestState, WorkerState
 from engine_app.contracts.errors import HTTP_STATUS, ApiError, ErrorCode
-from engine_app.contracts.gateway import GatewayContext, RequestRecord
+from engine_app.contracts.gateway import GatewayContext, Principal, RequestRecord
 from engine_app.contracts.messages import Failed, Finished, RequestEvent, Submit
 from engine_app.contracts.requests import IntakeLimits
 from engine_app.gateway.chat.exchange import QUEUE_COMMENT_S, STALL_S
@@ -154,11 +154,12 @@ async def test_api_03_every_code_before_and_after_streaming_starts(code: ErrorCo
         (WorkerState.FAILED, "device_unavailable"),
     ],
 )
+@pytest.mark.parametrize("models", [[], ["coder"]])
 async def test_api_03_a_worker_that_is_not_ready_refuses_before_the_body(
-    state: WorkerState, code: str
+    state: WorkerState, code: str, models: list[str]
 ) -> None:
     service = Service()
-    service.worker.state, service.worker.models = state, []
+    service.worker.state, service.worker.models = state, models
     call = await Call(service.app, body()).done()
     assert call.status == 503 and call.error["code"] == code and call.body_reads == 0
 
@@ -513,3 +514,18 @@ async def test_api_02_an_operator_cancel_ends_a_running_stream_with_its_error() 
     assert call.complete and frames[-1]["error"]["code"] == "request_canceled"
     assert frames[-1]["request_id"] == rid and b"[DONE]" not in call.body
     assert service.record(rid).reason is ReasonCode.CANCELED_OPERATOR
+
+
+async def test_api_03_an_unexpected_fault_in_the_gateway_is_a_clean_500(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Broken(FakeRegistry):
+        def open(self, principal: Principal, public_id: str | None, model: str) -> RequestRecord:
+            raise RuntimeError(MARKER)
+
+    service = Service()
+    app = create_app(replace(service.context, registry=Broken(service.clock)))
+    call = await Call(app, body(), headers={"X-Request-ID": "mine"}).done()
+    assert call.status == 500 and call.error["code"] == "engine_error"
+    assert call.json()["request_id"] == call.headers["x-request-id"] == "mine"
+    assert MARKER.encode() not in call.body and MARKER not in caplog.text

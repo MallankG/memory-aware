@@ -46,7 +46,6 @@ from engine_app.gateway.chat.validation import (
     requested_id,
     validate,
 )
-from engine_app.gateway.factory import error_response
 
 QUEUE_COMMENT_S = 15.0
 """Repeat the wait reason this often, so that no timeout closes a waiting connection."""
@@ -104,7 +103,6 @@ class Exchange(Response):
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         slot: Slot | None = None
         started = False
-        reply: Response
 
         async def tracked_send(message: Message) -> None:
             nonlocal started
@@ -146,14 +144,16 @@ class Exchange(Response):
             reply = await _complete(run, chat, self._name, receive)
         except ClientGone:
             return
-        except ApiError as error:
-            reply = error_response(error, self._name)
+        except ApiError:
+            # The application turns it into a reply, as for every other route.
+            scope["state"]["request_id"] = self._name
+            raise
         except Exception as error:
             _log_unexpected(error)
             if started:
                 return
-            failure = ApiError(ErrorCode.ENGINE_ERROR, "The request failed unexpectedly.")
-            reply = error_response(failure, self._name)
+            scope["state"]["request_id"] = self._name
+            raise ApiError(ErrorCode.ENGINE_ERROR, "The request failed unexpectedly.") from None
         finally:
             if slot is not None:
                 slot.release()
