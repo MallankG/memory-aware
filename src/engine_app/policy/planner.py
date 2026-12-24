@@ -2,7 +2,7 @@
 
 import threading
 from bisect import bisect_left, insort
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from math import inf
 from operator import attrgetter
 
@@ -21,8 +21,8 @@ from engine_app.contracts.policy import (
 )
 from engine_app.contracts.requests import Limits, RequestId
 
-from .ledger import NOTHING, Ledger, Option, Refusal
-from .pricing import Idle, Row, prices_for, quick
+from .ledger import NOTHING, Ledger, Option, Refusal, ledger_for
+from .pricing import MOST_ROWS, Idle, Row, keep, prices_for, quick
 
 _I, _N, _B = ServiceClass.INTERACTIVE, ServiceClass.NORMAL, ServiceClass.BACKGROUND
 CYCLE = (_I, _N, _I, _B, _I, _N, _I)
@@ -57,12 +57,15 @@ def decide(snapshot: Snapshot, limits: Limits, memory: MemoryModel) -> Plan:
 
     small = min(limits.chunk_tokens, limits.constrained_chunk_tokens)
     chunks = (small,) if level is PressureLevel.CONSTRAINED else (limits.chunk_tokens, small)
-    prices = prices_for(memory, limits, chunks[0])
-    ledger = Ledger(snapshot.groups, snapshot.next_group_id, snapshot.memory, prices)
-    line = _line_of(waiting, prices.idle(snapshot.memory))
-    queue = _Queue(line, _class_order(position), ledger, limits)
+    # Sorted, so that saved plans are identical byte for byte.
+    facts = dict(sorted(snapshot.memory.items()))
+    prices = prices_for(memory, limits, chunks[0], tuple(facts))
+    ledger = ledger_for(snapshot.groups, facts, prices)
+    line = _line_of(waiting, prices.idle(facts))
+    queue = _Queue(line, _class_order(position), ledger, snapshot.next_group_id, limits)
     queue.run(_allowed_admissions(snapshot))
-    dispatch, position = _choose_dispatch(ledger, position, chunks)
+    ran = {group.id: group.last_dispatch for group in snapshot.groups}
+    dispatch, position = _choose_dispatch(queue.ledger, ran, position, chunks)
     return Plan(
         expired=expired_ids,
         admissions=tuple(queue.admissions),
@@ -132,11 +135,18 @@ class _Queue:
     """Considers waiting requests one at a time and records what happened to each."""
 
     def __init__(
-        self, line: _Line, classes: Sequence[ServiceClass], ledger: Ledger, limits: Limits
+        self,
+        line: _Line,
+        classes: Sequence[ServiceClass],
+        ledger: Ledger,
+        next_group_id: GroupId,
+        limits: Limits,
     ) -> None:
         self._line = line
         self._classes = classes
-        self._ledger = ledger
+        self.ledger = ledger
+        """With the requests that this plan has started."""
+        self._next_group_id = next_group_id
         self._limits = limits
         self._started: dict[RequestId, WaitingRequest] = {}
         self._started_ages: list[tuple[int, RequestId]] = []
@@ -155,12 +165,12 @@ class _Queue:
                 return
             # Who is protected, and every answer, stay the same until a request starts.
             protected = self._find_protected()
-            answers = _Answers(self._ledger, protected)
+            answers = _Answers(self.ledger, protected)
             started = False
             if protected is not None and _take(protected, pending):
                 started = self._consider((protected,), answers)
             while pending and not started:
-                if self._ledger.groups:
+                if self.ledger.groups:
                     rest = iter(pending)
                     started = self._consider(rest, answers)
                     pending = list(rest)
@@ -175,7 +185,7 @@ class _Queue:
         if first[1].interactive:
             return first
         interactive = next((item for item in pending if item[1].interactive), None)
-        if interactive is None or self._ledger.is_servable(first[1]):
+        if interactive is None or self.ledger.is_servable(first[1]):
             return first
         return interactive
 
@@ -207,12 +217,16 @@ class _Queue:
 
     def _admit(self, request: WaitingRequest, option: Option) -> None:
         is_new = option.target is None
-        group_id = self._ledger.commit(option, request.service_class, request.shape)
+        group_id = self._next_group_id if option.target is None else option.target.id
+        self._next_group_id += is_new
+        self.ledger = self.ledger.with_request(
+            option, request.service_class, request.shape, group_id
+        )
         self._started[request.id] = request
         insort(self._started_ages, _age(request))
         self.admissions.append(Admission(request.id, group_id, is_new))
         reason = ReasonCode.ADMITTED_NEW_GROUP if is_new else ReasonCode.ADMITTED_JOIN
-        self._decide(request.id, reason, option.peak)
+        self._decide(request.id, reason, option.peak.bytes)
 
     def _find_protected(self) -> _Item | None:
         """The oldest request skipped too often, if it can ever start beside the reserve."""
@@ -256,15 +270,15 @@ class _Answers:
 
     def __init__(self, ledger: Ledger, protected: _Item | None) -> None:
         self._ledger = ledger
-        self._protected = protected
         self.limit: tuple[float, RequestId] = _age(protected[0]) if protected else (inf, "")
         """Requests above it are younger than the protected one."""
-        self.older: dict[Row, Option | Refusal] = {}
-        self.younger: dict[Row, Option | Refusal] = {}
+        self._interactive = protected is not None and protected[1].interactive
+        self.older = ledger.answers.setdefault((False, False), {})
+        self.younger = ledger.answers.setdefault((True, self._interactive), {})
 
     def find(self, row: Row, is_older: bool) -> Option | Refusal:
         answer = self._find(row, not is_older)
-        (self.older if is_older else self.younger)[row] = answer
+        keep(self.older if is_older else self.younger, row, answer, MOST_ROWS)
         return answer
 
     def _find(self, row: Row, younger: bool) -> Option | Refusal:
@@ -276,19 +290,17 @@ class _Answers:
         ):
             return Refusal(ReasonCode.WAIT_EXCLUSIVE, row.alone)
         # Interactive work has its own reserve, except from an older interactive request.
-        if younger and (
-            not row.interactive or (self._protected is not None and self._protected[1].interactive)
-        ):
+        if younger and (not row.interactive or self._interactive):
             return Refusal(ReasonCode.WAIT_PROTECTED_REQUEST, NOTHING)
         return self._ledger.place(row, confined=younger)
 
 
 def _choose_dispatch(
-    ledger: Ledger, position: int, chunks: Sequence[int]
+    ledger: Ledger, ran: Mapping[GroupId, int], position: int, chunks: Sequence[int]
 ) -> tuple[Dispatch | None, int]:
-    """The next group and the cycle position after its turn."""
+    """The next group and the cycle position after its turn. `ran` says when each last had one."""
     ready = [g for g in ledger.groups.values() if g.shapes and not g.paused]
-    ready.sort(key=lambda g: (g.last_dispatch, g.id))
+    ready.sort(key=lambda g: (ran.get(g.id, 0), g.id))
     for offset in range(len(CYCLE)):
         turn = (position + offset) % len(CYCLE)
         for group in ready:

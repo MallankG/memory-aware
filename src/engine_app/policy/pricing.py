@@ -2,16 +2,17 @@
 
 A price depends on the memory model, the limits, the chunk size and the rows. None of these change
 in most steps, so `Prices` remembers what it was told. It belongs to exactly one memory model and
-one set of limits: a corrected calibration is a new model and starts empty. Prices of an idle engine
-also depend on baseline and budget, so `Idle` belongs to exactly one set of those. Everything
+one set of limits: a corrected calibration is a new model and starts empty. What also depends on
+budgets and memory in use belongs to a `Pricer`, which holds for one set of those. Everything
 remembered has a fixed number of entries, and nothing here changes a decision.
 """
 
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from fractions import Fraction
-from typing import Protocol, cast
+from operator import add
+from typing import TYPE_CHECKING, Protocol, cast
 
 from engine_app.contracts.enums import ServiceClass
 from engine_app.contracts.memory import (
@@ -27,25 +28,36 @@ from engine_app.contracts.memory import (
 )
 from engine_app.contracts.requests import Limits
 
+if TYPE_CHECKING:
+    from .ledger import Ledger
+
 type Facts = Mapping[PoolId, PoolFacts]
-type PeakOf = Callable[[Bytes, Bytes], Bytes]
-"""Projected peak for reserved cache and temporary memory, with fixed facts."""
+type Sizes = tuple[int, ...]
+"""Bytes for each pool, in the order of `Prices.pools`. Much faster to add than mappings."""
+type PeakOf = Callable[[Sizes, Sizes], Iterable[int]]
+"""Projected peak of each pool for reserved cache and temporary memory, with fixed facts."""
 
 MOST_MODELS = 4
 """Normal and small chunks, each with the model before and after a correction."""
+MOST_PRICERS = 4
+"""Now, after buffers are released, and both once more for the step before."""
 MOST_LAYOUTS = 64
 MOST_ROWS = 1024
+MOST_PEAKS = 8 * MOST_ROWS
 
 
 class Extension(Protocol):
     """A group with one more row. Every answer equals that of the MemoryModel for all rows."""
 
-    def reserved(self, row: RowShape) -> Bytes: ...
-
     def padding_share(self, row: RowShape) -> Fraction: ...
 
-    def transient(self, kind: OperationKind, row: RowShape, chunk_tokens: int) -> Bytes:
-        """Raises UncalibratedShape."""
+    def cost(
+        self, kinds: Sequence[OperationKind], row: RowShape, chunk_tokens: int
+    ) -> tuple[int, int]:
+        """Reserved cache, and the highest temporary memory of these operations.
+
+        In `cache_pool` and `temporary_pool` of the model. Raises UncalibratedShape.
+        """
         ...
 
 
@@ -54,6 +66,16 @@ class QuickMemoryModel(MemoryModel, Protocol):
 
     Models without these methods work as well, only slower.
     """
+
+    @property
+    def cache_pool(self) -> PoolId:
+        """The only pool that `reserved` names."""
+        ...
+
+    @property
+    def temporary_pool(self) -> PoolId:
+        """The only pool that `transient` names."""
+        ...
 
     def prices_like(self, other: MemoryModel) -> bool:
         """`other` is certain to give the same answers. False if unsure."""
@@ -65,52 +87,16 @@ class QuickMemoryModel(MemoryModel, Protocol):
 
     def extend(self, group: GroupShape) -> Extension: ...
 
-    def peaks(self, facts: Facts) -> PeakOf:
-        """`projected_peak` for these facts. The pools of a result are in the order of `facts`."""
+    def peaks(self, facts: Facts, least: Bytes) -> PeakOf:
+        """`projected_peak` for these facts, with sizes in their order.
+
+        At least `least` will be reserved. Results that are equal always give the same peaks.
+        """
         ...
-
-
-@dataclass(frozen=True, slots=True)
-class _PlainExtension:
-    memory: MemoryModel
-    before: GroupShape
-
-    def _after(self, row: RowShape) -> GroupShape:
-        return GroupShape((*self.before.rows, row))
-
-    def reserved(self, row: RowShape) -> Bytes:
-        return self.memory.reserved(self._after(row))
-
-    def padding_share(self, row: RowShape) -> Fraction:
-        return self.memory.padding_share(self._after(row))
-
-    def transient(self, kind: OperationKind, row: RowShape, chunk_tokens: int) -> Bytes:
-        after = self._after(row)
-        before = self.before if kind == "join" else after
-        return self.memory.transient(Operation(kind, before, after, chunk_tokens))
 
 
 def quick(memory: MemoryModel) -> QuickMemoryModel | None:
     return cast(QuickMemoryModel, memory) if hasattr(memory, "same_price") else None
-
-
-def add(first: Bytes, second: Bytes) -> Bytes:
-    if not first or not second:
-        return first or second
-    result = dict(first)
-    for pool, size in second.items():
-        result[pool] = result.get(pool, 0) + size
-    return result
-
-
-def highest(first: Bytes, second: Bytes) -> Bytes:
-    if not first or not second:
-        return first or second
-    result = dict(first)
-    for pool, size in second.items():
-        if size > result.get(pool, 0):
-            result[pool] = size
-    return result
 
 
 def idle(facts: Facts) -> Facts:
@@ -118,42 +104,67 @@ def idle(facts: Facts) -> Facts:
     return {pool: replace(f, in_use=f.baseline, live_cache=0) for pool, f in facts.items()}
 
 
-class Pricer:
-    """Peaks for one set of facts."""
+class Peak:
+    """Projected peak of one plan."""
 
-    def __init__(self, memory: MemoryModel, facts: Facts) -> None:
-        # Sorted, so that saved plans are identical byte for byte.
-        self.facts = facts = dict(sorted(facts.items()))
-        self._budgets = [(pool, fact.budget) for pool, fact in facts.items()]
-        fast = quick(memory)
-        self.peak: PeakOf = (
-            fast.peaks(facts)
-            if fast
-            else lambda reserved, transient: dict(
-                sorted(memory.projected_peak(facts, reserved, transient).items())
-            )
-        )
-        whole = 1
-        for _, budget in self._budgets:
-            whole *= max(1, budget)
-        self._shares = [(pool, whole // max(1, budget)) for pool, budget in self._budgets]
+    __slots__ = ("bytes", "fits", "tightness")
 
-    def fits(self, reserved: Bytes, peak: Bytes) -> bool:
+    def __init__(self, sizes: Sizes, pricer: "Pricer", measured: bool) -> None:
+        budgets = pricer.budgets
+        self.bytes: Bytes = dict(zip(pricer.pools, sizes, strict=True))
+        self.fits = measured and all(map(int.__le__, sizes, budgets))
         """A pool that is needed but was not measured never fits."""
-        for pool, budget in self._budgets:
-            if peak.get(pool, 0) > budget:
-                return False
-        return all(pool in self.facts for pool, size in reserved.items() if size)
-
-    def is_comfortable(self, peak: Bytes, percent: int) -> bool:
-        return all(peak.get(pool, 0) * 100 <= budget * percent for pool, budget in self._budgets)
-
-    def tightness(self, peak: Bytes) -> list[int]:
+        self.tightness = sorted(map(int.__mul__, sizes, pricer.shares), reverse=True)
         """Used share of each budget, fullest pool first. Compares plans over several pools.
 
         The shares have one common denominator, the product of all budgets, so whole numbers do.
         """
-        return sorted((peak.get(pool, 0) * scale for pool, scale in self._shares), reverse=True)
+
+
+class Pricer:
+    """Peaks for one set of budgets and measurements."""
+
+    def __init__(self, memory: MemoryModel, facts: Facts, peak_of: PeakOf) -> None:
+        self.pools = tuple(facts)
+        self.budgets = tuple(fact.budget for fact in facts.values())
+        self.peak_of = peak_of
+        whole = 1
+        for budget in self.budgets:
+            whole *= max(1, budget)
+        self.shares = tuple(whole // max(1, budget) for budget in self.budgets)
+        self._peaks: dict[tuple[Sizes, Sizes], Peak] = {}
+        self.ledgers: tuple[Ledger, ...] = ()
+        """The last ones with these prices, without any change by a plan."""
+
+    def peak(self, reserved: Sizes, transient: Sizes) -> Peak:
+        key = reserved, transient
+        found = self._peaks.get(key)
+        if found is None:
+            sizes = tuple(self.peak_of(reserved, transient))
+            found = Peak(sizes, self, measured=not reserved[-1])
+            keep(self._peaks, key, found, MOST_PEAKS)
+        return found
+
+
+    def is_comfortable(self, peak: Peak, percent: int) -> bool:
+        return all(
+            size * 100 <= budget * percent
+            for size, budget in zip(peak.bytes.values(), self.budgets, strict=True)
+        )
+
+
+def _plain_peaks(memory: MemoryModel, facts: Facts) -> PeakOf:
+    pools = tuple(facts)
+
+    def peak(reserved: Sizes, transient: Sizes) -> Iterable[int]:
+        found = memory.projected_peak(
+            facts,
+            dict(zip(pools, reserved, strict=False)),
+            dict(zip(pools, transient, strict=False)),
+        )
+        return [found.get(pool, 0) for pool in pools]
+
+    return peak
 
 
 class Row:
@@ -165,17 +176,18 @@ class Row:
         self.service_class = service_class
         self.interactive = service_class is ServiceClass.INTERACTIVE
         self.shape = shape
-        self.alone, self.servable = idle.price(shape, self.interactive)
+        self.alone: Bytes | None = None
         """The peak on an idle engine, or None if it does not fit there."""
-
-
-@dataclass(frozen=True, slots=True)
-class Joined:
-    """The price of a group after one more row."""
-
-    reserved: Bytes
-    lifetime: Bytes
-    """Temporary memory of the join and of every later step."""
+        self.servable = False
+        """It would fit there and also leave the interactive reserve free."""
+        prices = idle.prices
+        if (cost := prices.new_group.cost(self)) is not None:
+            peak = idle.pricer.peak(*cost)
+            if peak.fits:
+                self.alone = peak.bytes
+                self.servable = self.interactive or prices.keeps_reserve(
+                    idle.pricer, prices.nothing, *cost
+                )
 
 
 class Layout:
@@ -183,63 +195,78 @@ class Layout:
 
     def __init__(self, prices: "Prices", rows: tuple[RowShape, ...], is_group: bool) -> None:
         self._prices = prices
-        self._is_group = is_group
+        self._kinds: tuple[OperationKind, ...] = ("prefill", "decode")
+        if is_group:
+            self._kinds = ("prefill", "decode", "join")
         self._shape = shape = GroupShape(rows)
-        memory = prices.memory
-        self.reserved = memory.reserved(shape)
-        fast = quick(memory)
-        self._more: Extension = fast.extend(shape) if fast else _PlainExtension(memory, shape)
-        self._steps: dict[tuple[OperationKind, int], Bytes | None] = {}
-        self._padding: dict[RowShape, tuple[Fraction, bool]] = {}
-        self._joined: dict[RowShape, Joined | None] = {}
+        self.reserved = prices.sizes(prices.memory.reserved(shape))
+        fast = quick(prices.memory)
+        self._more = fast.extend(shape) if fast else None
+        self._steps: dict[tuple[OperationKind, int], Sizes | None] = {}
+        self._padding: dict[Row, tuple[Fraction, bool]] = {}
+        self._costs: dict[Row, tuple[Sizes, Sizes] | None] = {}
 
-    def step(self, kind: OperationKind, chunk: int) -> Bytes | None:
+    def step(self, kind: OperationKind, chunk: int) -> Sizes | None:
         """None if it is not calibrated."""
         key = kind, chunk
         if key not in self._steps:
+            prices = self._prices
             try:
                 operation = Operation(kind, self._shape, self._shape, chunk)
-                self._steps[key] = self._prices.memory.transient(operation)
+                self._steps[key] = prices.sizes(prices.memory.transient(operation))
             except UncalibratedShape:
                 self._steps[key] = None
         return self._steps[key]
 
-    def lifetime(self, prefilling: bool) -> Bytes:
+    def lifetime(self, prefilling: bool) -> Sizes:
         """Temporary memory of every kind of step the group still needs."""
         decode = self.step("decode", self._prices.chunk)
         prefill = self.step("prefill", self._prices.chunk) if prefilling else decode
         if decode is None or prefill is None:
-            return {}  # It cannot run, so it must not hold back other groups.
-        return highest(decode, prefill)
+            return self._prices.nothing  # It cannot run, so it must not hold back other groups.
+        return tuple(map(max, decode, prefill))
 
-    def padding(self, row: RowShape) -> tuple[Fraction, bool]:
+    def padding(self, row: Row) -> tuple[Fraction, bool]:
         """The share after a join, and whether it is allowed."""
         found = self._padding.get(row)
         if found is None:
-            share = self._more.padding_share(row)
+            share = (
+                self._more.padding_share(row.shape)
+                if self._more
+                else self._prices.memory.padding_share(self._with(row))
+            )
             found = share, share * 100 <= self._prices.limits.max_padding_percent
-            _keep(self._padding, row, found, MOST_ROWS)
+            keep(self._padding, row, found, MOST_ROWS)
         return found
 
-    def joined(self, row: RowShape) -> Joined | None:
-        """None if it is not calibrated."""
+    def cost(self, row: Row) -> tuple[Sizes, Sizes] | None:
+        """Cache of the group with this row, and the most temporary memory of all later steps
+        and the join itself. None if it is not calibrated."""
         try:
-            return self._joined[row]
+            return self._costs[row]
         except KeyError:
             pass
-        more, chunk = self._more, self._prices.chunk
-        found = None
         try:
-            lifetime = highest(
-                more.transient("prefill", row, chunk), more.transient("decode", row, chunk)
-            )
-            if self._is_group:
-                lifetime = highest(lifetime, more.transient("join", row, chunk))
-            found = Joined(more.reserved(row), lifetime)
+            found = self._cost(row)
         except UncalibratedShape:
-            pass
-        _keep(self._joined, row, found, MOST_ROWS)
+            found = None
+        keep(self._costs, row, found, MOST_ROWS)
         return found
+
+    def _cost(self, row: Row) -> tuple[Sizes, Sizes]:
+        prices = self._prices
+        if self._more is not None:
+            cache, temporary = self._more.cost(self._kinds, row.shape, prices.chunk)
+            return prices.in_cache(cache), prices.in_temporary(temporary)
+        after, highest = self._with(row), prices.nothing
+        for kind in self._kinds:
+            before = self._shape if kind == "join" else after
+            size = prices.memory.transient(Operation(kind, before, after, prices.chunk))
+            highest = tuple(map(max, highest, prices.sizes(size)))
+        return prices.sizes(prices.memory.reserved(after)), highest
+
+    def _with(self, row: Row) -> GroupShape:
+        return GroupShape((*self._shape.rows, row.shape))
 
 
 class Idle:
@@ -247,57 +274,67 @@ class Idle:
 
     def __init__(self, prices: "Prices", facts: Facts) -> None:
         self.facts = facts
-        self._prices = prices
-        self._pricer = Pricer(prices.memory, facts)
+        self.prices = prices
+        self.pricer = Pricer(prices.memory, facts, prices.peaks(facts, prices.nothing))
         self._rows: dict[ServiceClass, dict[RowShape, Row]] = {c: {} for c in ServiceClass}
-        self._found: dict[ServiceClass, dict[RowShape, Row]] = {c: {} for c in ServiceClass}
+        self._standing: dict[ServiceClass, dict[RowShape, Row]] = {c: {} for c in ServiceClass}
 
     def row(self, service_class: ServiceClass, shape: RowShape) -> Row:
         rows = self._rows[service_class]
         row = rows.get(shape)
         if row is None:
-            fast = quick(self._prices.memory)
-            standing = fast.same_price(shape) if fast else shape
-            found = self._found[service_class]
-            row = found.get(standing)
+            fast = quick(self.prices.memory)
+            like = fast.same_price(shape) if fast else shape
+            standing = self._standing[service_class]
+            row = standing.get(like)
             if row is None:
-                row = Row(service_class, standing, self)
-                _keep(found, standing, row, MOST_ROWS)
-            _keep(rows, shape, row, 4 * MOST_ROWS)
+                row = Row(service_class, like, self)
+                keep(standing, like, row, MOST_ROWS)
+            keep(rows, shape, row, 4 * MOST_ROWS)
         return row
-
-    def price(self, shape: RowShape, interactive: bool) -> tuple[Bytes | None, bool]:
-        """The peak if a new group with this row fits, and if it also leaves the reserve free."""
-        pricer, after = self._pricer, self._prices.new_group.joined(shape)
-        if after is None:
-            return None, False
-        peak = pricer.peak(after.reserved, after.lifetime)
-        if not pricer.fits(after.reserved, peak):
-            return None, False
-        return peak, interactive or self._prices.keeps_reserve(
-            pricer, {}, after.reserved, after.lifetime
-        )
 
 
 class Prices:
-    """Prices of one memory model with one set of limits and one chunk size."""
+    """Prices of one memory model with one set of limits, one chunk size and one set of pools."""
 
-    def __init__(self, memory: MemoryModel, limits: Limits, chunk: int) -> None:
+    def __init__(
+        self, memory: MemoryModel, limits: Limits, chunk: int, pools: tuple[PoolId, ...]
+    ) -> None:
         self.memory = memory
         self.limits = limits
         self.chunk = chunk
+        self.pools = pools
+        """Sizes have one more entry, for cache in a pool that was not measured."""
+        self.nothing: Sizes = (0,) * (len(pools) + 1)
+        fast = quick(memory)
+        self.in_cache = self._only(fast.cache_pool if fast else "")
+        self.in_temporary = self._only(fast.temporary_pool if fast else "")
         self.new_group = Layout(self, (), is_group=False)
         self._layouts: dict[tuple[RowShape, ...], Layout] = {}
+        self._pricers: tuple[Pricer, ...] = ()
         self._idle: Idle | None = None
+
         reference = RowShape(limits.reserve_prompt_tokens, limits.reserve_output_tokens)
-        self.reference = memory.reserved(GroupShape((reference,)))
-        found = self.new_group.joined(reference)
-        self._reference_lifetime = found.lifetime if found else None
+        self.reference = self.sizes(memory.reserved(GroupShape((reference,))))
+        self._reference_lifetime: Sizes | None = None
+        alone = Layout(self, (reference,), is_group=True)
+        if alone.step("prefill", chunk) is not None and alone.step("decode", chunk) is not None:
+            self._reference_lifetime = alone.lifetime(prefilling=True)
+
+    def sizes(self, found: Bytes) -> Sizes:
+        known = tuple([found.get(pool, 0) for pool in self.pools])
+        return (*known, sum(found.values()) - sum(known))
+
+    def _only(self, pool: PoolId) -> Callable[[int], Sizes]:
+        """Makes sizes that are zero except in one pool."""
+        at = self.pools.index(pool) if pool in self.pools else len(self.pools)
+        before, after = self.nothing[:at], self.nothing[at + 1 :]
+        return lambda size: (*before, size, *after)
 
     def layout(self, rows: tuple[RowShape, ...]) -> Layout:
         # Taken out and put back, so that the first one is always the one not used for longest.
         found = self._layouts.pop(rows, None) or Layout(self, rows, is_group=True)
-        _keep(self._layouts, rows, found, MOST_LAYOUTS)
+        keep(self._layouts, rows, found, MOST_LAYOUTS)
         return found
 
     def idle(self, facts: Facts) -> Idle:
@@ -306,8 +343,26 @@ class Prices:
             self._idle = Idle(self, empty)
         return self._idle
 
+    def peaks(self, facts: Facts, least: Sizes) -> PeakOf:
+        fast = quick(self.memory)
+        if fast is None:
+            return _plain_peaks(self.memory, facts)
+        return fast.peaks(facts, dict(zip(self.pools, least, strict=False)))
+
+    def pricer(self, facts: Facts, least: Sizes) -> Pricer:
+        """For these facts, if at least `least` is reserved in every plan."""
+        peak_of = self.peaks(facts, least)
+        budgets = tuple(fact.budget for fact in facts.values())
+        for found in self._pricers:
+            if found.peak_of == peak_of and found.budgets == budgets:
+                break
+        else:
+            found = Pricer(self.memory, facts, peak_of)
+        self._pricers = _first(found, self._pricers, MOST_PRICERS)
+        return found
+
     def keeps_reserve(
-        self, pricer: Pricer, interactive: Bytes, other: Bytes, transient: Bytes
+        self, pricer: Pricer, interactive: Sizes, other: Sizes, transient: Sizes
     ) -> bool:
         """A reference interactive request would still fit.
 
@@ -315,40 +370,45 @@ class Prices:
         """
         if self._reference_lifetime is None:
             return False
-        reserved = add(other, highest(interactive, self.reference))
-        peak = pricer.peak(reserved, highest(transient, self._reference_lifetime))
-        return pricer.fits(reserved, peak)
+        reserved = tuple(map(add, other, map(max, interactive, self.reference)))
+        return pricer.peak(reserved, tuple(map(max, transient, self._reference_lifetime))).fits
 
 
-def _keep[K, V](found: dict[K, V], key: K, value: V, most: int) -> None:
+def keep[K, V](found: dict[K, V], key: K, value: V, most: int) -> None:
     """Add an entry, and forget the oldest if there are too many."""
     if len(found) >= most:
         del found[next(iter(found))]
     found[key] = value
 
 
-class _Memory(threading.local):
+def _first[T](item: T, items: tuple[T, ...], most: int) -> tuple[T, ...]:
+    """The item in front of the others, and no more than `most` in total."""
+    if items and items[0] is item:
+        return items
+    return (item, *(other for other in items if other is not item))[:most]
+
+
+class _Remembered(threading.local):
     """One per thread, because every engine decides on a thread of its own."""
 
-    def __init__(self) -> None:
-        self.prices: Sequence[Prices] = ()
+    prices: tuple[Prices, ...] = ()
 
 
-_remembered = _Memory()
+_remembered = _Remembered()
 
 
-def prices_for(memory: MemoryModel, limits: Limits, chunk: int) -> Prices:
+def prices_for(
+    memory: MemoryModel, limits: Limits, chunk: int, pools: tuple[PoolId, ...]
+) -> Prices:
     """What is known about exactly this model. Models are pure values, so the object decides."""
     known, fast = _remembered.prices, quick(memory)
     for prices in known:
         same = prices.memory is memory or (fast is not None and fast.prices_like(prices.memory))
-        if same and prices.chunk == chunk and prices.limits == limits:
+        if same and prices.chunk == chunk and prices.pools == pools and prices.limits == limits:
             break
     else:
-        prices = Prices(memory, replace(limits), chunk)
-        known = known[: MOST_MODELS - 1]
-    if not known or known[0] is not prices:
-        _remembered.prices = (prices, *(p for p in known if p is not prices))
+        prices = Prices(memory, limits, chunk, pools)
+    _remembered.prices = _first(prices, known, MOST_MODELS)
     return prices
 
 
@@ -364,25 +424,29 @@ def check_alone(shape: RowShape, facts: Facts, limits: Limits, memory: MemoryMod
     """
     group = GroupShape((shape,))
     empty_engine = idle(facts)
-    kinds: Iterable[OperationKind] = ("prefill", "decode")
-    transient: Bytes = {}
+    kinds: tuple[OperationKind, ...] = ("prefill", "decode")
+    transient: dict[PoolId, int] = {}
     try:
         for kind in kinds:
-            transient = highest(
-                transient, memory.transient(Operation(kind, group, group, limits.chunk_tokens))
-            )
+            operation = Operation(kind, group, group, limits.chunk_tokens)
+            for pool, size in memory.transient(operation).items():
+                transient[pool] = max(transient.get(pool, 0), size)
         reserved = memory.reserved(group)
     except UncalibratedShape:
         return {}
-    peak = Pricer(memory, empty_engine).peak(reserved, transient)
-    if all(peak.get(pool, 0) <= fact.budget for pool, fact in facts.items()):
+
+    def peak(facts: Facts) -> Bytes:
+        # Sorted, so that saved plans are identical byte for byte.
+        return dict(sorted(memory.projected_peak(facts, reserved, transient).items()))
+
+    alone = peak(empty_engine)
+    if all(alone.get(pool, 0) <= fact.budget for pool, fact in facts.items()):
         return None
 
     # The safety margin grows with the budget. Repeat until the budget covers its own margin.
     budget: Bytes = dict.fromkeys(facts, 0)
     for _ in range(100):
-        trial = {pool: replace(f, budget=budget[pool]) for pool, f in empty_engine.items()}
-        needed = Pricer(memory, trial).peak(reserved, transient)
+        needed = peak({pool: replace(f, budget=budget[pool]) for pool, f in empty_engine.items()})
         if needed == budget:
             break
         budget = needed

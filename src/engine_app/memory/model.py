@@ -1,7 +1,7 @@
 """Prices group layouts for both cache layouts. See PRD section 7."""
 
 from bisect import bisect_left
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import lru_cache
@@ -60,6 +60,10 @@ class LayoutMemoryModel:
         object.__setattr__(self, "_sizes", tuple(sizes))
 
     @property
+    def cache_pool(self) -> PoolId:
+        return self.geometry.pool
+
+    @property
     def temporary_pool(self) -> PoolId:
         return self.device_pool or self.geometry.pool
 
@@ -74,10 +78,10 @@ class LayoutMemoryModel:
     def transient(self, op: Operation) -> Bytes:
         rows = op.after.rows
         longest = max((row.positions for row in rows), default=0)
-        return self.transient_of(op.kind, len(rows), longest, op.chunk_tokens)
+        return {self.temporary_pool: self.temporary(op.kind, len(rows), longest, op.chunk_tokens)}
 
-    def transient_of(self, kind: OperationKind, rows: int, longest: int, chunk: int) -> Bytes:
-        """As `transient`, for a group of this size after the operation."""
+    def temporary(self, kind: OperationKind, rows: int, longest: int, chunk: int) -> int:
+        """As `transient`, in bytes, for a group of this size after the operation."""
         longest = self._covering(longest)
         key = kind, rows, longest, chunk
         price = self._prices.get(key)
@@ -86,7 +90,7 @@ class LayoutMemoryModel:
             if len(self._prices) >= MOST_PRICES:
                 self._prices.clear()
             self._prices[key] = price
-        return {self.temporary_pool: price}
+        return price
 
     def padding_share(self, shape: GroupShape) -> Fraction:
         capacities = self._capacities(shape)
@@ -209,23 +213,21 @@ class LayoutMemoryModel:
             max((row.positions for row in group.rows), default=0),
         )
 
-    def peaks(self, facts: Mapping[PoolId, PoolFacts]) -> Callable[[Bytes, Bytes], Bytes]:
-        """`projected_peak` for facts that stay the same."""
-        pools = [
-            (pool, self._is_cells(pool), fact, safety_margin(fact.budget))
-            for pool, fact in facts.items()
-        ]
-
-        def peak(reserved: Bytes, transient: Bytes) -> Bytes:
-            result = {}
-            for pool, is_cells, fact, margin in pools:
-                cache = reserved.get(pool, 0)
-                result[pool] = (
-                    cache if is_cells else _base(fact, cache) + transient.get(pool, 0) + margin
-                )
-            return result
-
-        return peak
+    def peaks(self, facts: Mapping[PoolId, PoolFacts], least: Bytes) -> "_Peaks":
+        """`projected_peak` for facts that stay the same, with at least `least` reserved."""
+        pools: list[tuple[int, int, int] | None] = []
+        for pool, fact in facts.items():
+            if self._is_cells(pool):
+                pools.append(None)
+                continue
+            margin = safety_margin(fact.budget)
+            if fact.live_cache <= least.get(pool, 0):
+                # K is never below L, so W + K and A + K - L grow alike and one of them is higher.
+                base = max(fact.baseline, fact.in_use - fact.live_cache)
+                pools.append((base + margin, 0, 0))
+            else:
+                pools.append((fact.baseline + margin, fact.in_use + margin, fact.live_cache))
+        return _Peaks(tuple(pools))
 
     def _is_cells(self, pool: PoolId) -> bool:
         """A fixed supply: nothing temporary is allocated there and it needs no margin."""
@@ -247,15 +249,6 @@ class _Extension:
     largest: int
     longest: int
 
-    def reserved(self, row: RowShape) -> Bytes:
-        geometry = self.model.geometry
-        capacity = _capacity(row, geometry.block_tokens)
-        if geometry.layout == "dense":
-            positions = self.rows * max(self.largest, capacity)
-        else:
-            positions = self.capacities + capacity
-        return {geometry.pool: positions * geometry.bytes_per_token}
-
     def padding_share(self, row: RowShape) -> Fraction:
         geometry = self.model.geometry
         if geometry.layout == "cells":
@@ -264,9 +257,36 @@ class _Extension:
         whole = self.rows * max(self.largest, capacity)
         return Fraction(whole - self.capacities - capacity, whole)
 
-    def transient(self, kind: OperationKind, row: RowShape, chunk_tokens: int) -> Bytes:
+    def cost(
+        self, kinds: Sequence[OperationKind], row: RowShape, chunk_tokens: int
+    ) -> tuple[int, int]:
+        """Reserved cache, and the highest temporary memory of these operations."""
+        geometry = self.model.geometry
+        capacity = _capacity(row, geometry.block_tokens)
+        if geometry.layout == "dense":
+            positions = self.rows * max(self.largest, capacity)
+        else:
+            positions = self.capacities + capacity
         longest = max(self.longest, row.positions)
-        return self.model.transient_of(kind, self.rows, longest, chunk_tokens)
+        price = self.model.temporary
+        temporary = max([price(kind, self.rows, longest, chunk_tokens) for kind in kinds])
+        return positions * geometry.bytes_per_token, temporary
+
+
+@dataclass(frozen=True, slots=True)
+class _Peaks:
+    """The formula of PRD section 7. Equal values give equal peaks."""
+
+    pools: tuple[tuple[int, int, int] | None, ...]
+    """W, A and L, the first two with the margin. None for cells, where the cache is all."""
+
+    def __call__(self, reserved: Sequence[int], transient: Sequence[int]) -> list[int]:
+        return [
+            cache
+            if pool is None
+            else max(pool[0] + cache, pool[1] + max(0, cache - pool[2])) + temporary
+            for pool, cache, temporary in zip(self.pools, reserved, transient, strict=False)
+        ]
 
 
 @dataclass(frozen=True, slots=True)

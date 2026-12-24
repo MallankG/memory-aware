@@ -226,23 +226,26 @@ def test_scl_02_shortcuts_give_the_prices_of_the_contract(seed: int) -> None:
         reserved, padding = model.reserved(after), model.padding_share(after)
         standing = model.same_price(row)
         for like in (row, standing):
-            assert more.reserved(like) == reserved
             assert more.padding_share(like) == padding
             assert model.reserved(GroupShape((*rows, like))) == reserved
             for kind in OPERATION_KINDS:
                 chunk = random.choice((64, 256, 300))
                 expected = price(model, Operation(kind, GroupShape(rows), after, chunk))
                 try:
-                    found = more.transient(kind, like, chunk)
+                    cache, temporary = more.cost((kind,), like, chunk)
                 except UncalibratedShape:
                     assert expected is None
                 else:
-                    assert found == expected
+                    assert {model.temporary_pool: temporary} == expected
+                    assert {model.cache_pool: cache} == reserved
         facts = some_facts(random, model)
         transient = {model.temporary_pool: random.randrange(500) * MIB}
-        assert model.peaks(facts)(reserved, transient) == model.projected_peak(
-            facts, reserved, transient
+        least = {model.cache_pool: random.choice((0, reserved[model.cache_pool]))}
+        found = model.peaks(facts, least)(
+            [reserved.get(pool, 0) for pool in facts], [transient.get(pool, 0) for pool in facts]
         )
+        expected_peak = model.projected_peak(facts, reserved, transient)
+        assert dict(zip(facts, found, strict=True)) == expected_peak
         assert isinstance(padding, Fraction)
 
 
@@ -286,7 +289,7 @@ def test_scl_02_what_is_remembered_has_a_limit() -> None:
     (prices,) = [p for p in _remembered.prices if p.memory is memory]
     assert len(prices._layouts) <= MOST_LAYOUTS
     for layout in prices._layouts.values():
-        assert len(layout._joined) <= MOST_ROWS and len(layout._padding) <= MOST_ROWS
+        assert len(layout._costs) <= MOST_ROWS and len(layout._padding) <= MOST_ROWS
     assert prices._idle is not None
     assert all(len(rows) <= 4 * MOST_ROWS for rows in prices._idle._rows.values())
 

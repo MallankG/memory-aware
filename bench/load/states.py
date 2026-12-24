@@ -181,7 +181,7 @@ def loaded_engine(
     for _ in range(waiting):
         _wait(result)
     engine._cycle_position = random.randrange(7)
-    if random.random() < 0.7:
+    if layout == "dense" and random.random() < 0.7:  # llama.cpp keeps no buffers for reuse.
         backend.keep_buffers(random.randrange(1, 2048) * MIB)
     engine._watch.measure()
     _fill(result, home, random)
