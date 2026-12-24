@@ -190,6 +190,11 @@ class Call:
             self.changed.clear()
             await self.changed.wait()
 
+    async def until_reading_body(self) -> None:
+        while not self.body_reads:
+            self.changed.clear()
+            await self.changed.wait()
+
     async def done(self) -> "Call":
         await asyncio.wait_for(self.task, 10)
         return self

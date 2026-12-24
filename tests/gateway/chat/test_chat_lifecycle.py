@@ -12,12 +12,12 @@ from gateway.chat.chat_harness import MARKER, Call, body, events, steered, text_
 from engine_app.contracts.enums import ReasonCode, RequestState, WorkerState
 from engine_app.contracts.errors import HTTP_STATUS, ApiError, ErrorCode
 from engine_app.contracts.gateway import GatewayContext, RequestRecord
-from engine_app.contracts.messages import Failed, Submit
+from engine_app.contracts.messages import Failed, Finished, RequestEvent, Submit
 from engine_app.contracts.requests import IntakeLimits
 from engine_app.gateway.chat.exchange import QUEUE_COMMENT_S, STALL_S
 from engine_app.gateway.chat.intake import BODY_TIMEOUT_S
 from engine_app.gateway.factory import create_app
-from engine_app.gateway.fake import DEFAULT_KEYS, OPERATOR_KEY
+from engine_app.gateway.fake import DEFAULT_KEYS, OPERATOR_KEY, FakeRegistry
 from engine_app.platforms.fake.clock import FakeClock
 
 EVENTS = {"X-Queue-Events": "1"}
@@ -166,7 +166,7 @@ async def test_api_03_a_worker_that_is_not_ready_refuses_before_the_body(
 async def test_api_03_the_state_is_checked_again_after_the_body() -> None:
     service = Service()
     call = Call(service.app, chunks=[])
-    await settle()
+    await call.until_reading_body()
     service.worker.state, service.worker.models = WorkerState.LOADING, []
     call.send_body(b"{}", more=False)
     assert (await call.done()).error["code"] == "loading"
@@ -375,7 +375,8 @@ async def test_api_05_waiting_bodies_are_limited_and_places_always_return() -> N
 
     for ending in ("leave", "too large", "bad", "timeout"):
         calls = [Call(service.app, chunks=[]) for _ in range(2)]
-        await settle()
+        for call in calls:
+            await call.until_reading_body()
         assert await full()
         if ending == "timeout":
             await service.clock.advance(BODY_TIMEOUT_S)
@@ -425,3 +426,90 @@ async def test_sec_04_prompt_text_is_not_in_the_submit_repr() -> None:
     assert MARKER not in repr(submit)
     call.leave()
     await call.done()
+
+
+class CountingRegistry(FakeRegistry):
+    """The fake forgives extra final events. This one shows them."""
+
+    def __init__(self, clock: FakeClock) -> None:
+        super().__init__(clock)
+        self.finals: list[Finished | Failed] = []
+
+    def record(self, request_id: str, event: RequestEvent) -> RequestRecord:
+        if isinstance(event, Finished | Failed):
+            self.finals.append(event)
+        return super().record(request_id, event)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("ending", ["finished", "failed", "vanished", "raised", "left", "slow"])
+async def test_api_02_every_request_gets_exactly_one_final_event(stream: bool, ending: str) -> None:
+    service = Service(stream_events=2)
+    registry = CountingRegistry(service.clock)
+    app = create_app(replace(service.context, registry=registry))
+    if ending == "raised":
+        service.worker.error = RuntimeError("fault")
+    call = Call(app, body(stream=stream))
+    rid = (await service.worker.next_submit()).request_id
+    match ending:
+        case "finished":
+            service.worker.finished(rid)
+        case "failed":
+            service.worker.failed(failure(rid, ErrorCode.ENGINE_ERROR))
+        case "vanished":
+            service.worker.vanish(rid)
+        case "left":
+            service.worker.admitted(rid)
+            call.leave()
+        case "slow":
+            call.reading.clear()
+            for _ in range(5):
+                service.worker.delta(rid, "x")
+            service.worker.finished(rid)
+            await service.worker.until_closed(rid)
+            call.reading.set()
+    await call.done()
+    (final,) = registry.finals
+    if ending == "left" or (ending == "slow" and stream):
+        assert isinstance(final, Failed) and final.code is ErrorCode.REQUEST_CANCELED
+        slow = ReasonCode.CANCELED_SLOW_CONSUMER
+        assert final.reason is (slow if ending == "slow" else ReasonCode.CANCELED_CLIENT)
+
+
+async def test_obs_01_times_do_not_include_a_stalled_reader() -> None:
+    service = Service()
+    call, rid = await service.start(stream=True)
+    call.reading.clear()
+    start = service.clock.monotonic()
+    service.worker.queued(rid)
+    await settle()
+    for step in ("admitted", "delta", "finished"):
+        await service.clock.advance(1)
+        if step == "admitted":
+            service.worker.admitted(rid)
+        elif step == "delta":
+            service.worker.delta(rid, "x")
+        else:
+            service.worker.finished(rid)
+        await settle()
+    assert not call.task.done()
+    await service.clock.advance(5)
+    call.reading.set()
+    await call.done()
+    record = service.record(rid)
+    times = (record.queued_at, record.admitted_at, record.first_text_at, record.ended_at)
+    assert times == (start, start + 1, start + 2, start + 3)
+
+
+async def test_api_02_an_operator_cancel_ends_a_running_stream_with_its_error() -> None:
+    service = Service()
+    call, rid = await service.start(stream=True)
+    service.worker.admitted(rid)
+    service.worker.delta(rid, "partial")
+    await call.until(b"partial")
+    service.worker.failed(failure(rid, ErrorCode.REQUEST_CANCELED, ReasonCode.CANCELED_OPERATOR))
+    await call.done()
+    frames = events(call.body)
+    assert call.complete and frames[-1]["error"]["code"] == "request_canceled"
+    assert frames[-1]["request_id"] == rid and b"[DONE]" not in call.body
+    assert service.record(rid).reason is ReasonCode.CANCELED_OPERATOR

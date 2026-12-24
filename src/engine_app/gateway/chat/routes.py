@@ -11,7 +11,7 @@ from engine_app.gateway.chat.validation import REQUEST_ID
 from engine_app.gateway.deps import Caller, Context
 
 
-def name_request(request: Request) -> str:
+async def name_request(request: Request) -> str:
     """Choose the ID for every reply, including one that refuses the key."""
     sent = request.headers.get("x-request-id", "")
     name: str = sent if REQUEST_ID.fullmatch(sent) else f"req_{uuid4().hex}"
