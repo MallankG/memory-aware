@@ -39,7 +39,10 @@ class WorkerClient(Protocol):
 
     @property
     def models(self) -> Sequence[str]:
-        """Loaded aliases."""
+        """Aliases this service runs, also while their worker loads, restarts or is stopped.
+
+        Empty only before the first configuration is known.
+        """
         ...
 
     def submit(self, request: Submit) -> AsyncIterator[RequestEvent]:
