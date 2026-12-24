@@ -70,6 +70,7 @@ function cell(row, title) {
   const node = el("td");
   node.setAttribute("role", "cell");
   node.dataset.label = title;
+  if (title.endsWith("(forecast)")) node.className = "forecast";
   const main = el("span", "main");
   const more = el("span", "more");
   node.append(main, more);

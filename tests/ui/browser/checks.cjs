@@ -148,6 +148,13 @@ const checks = {
       "total machine 8,192 mib",
     ]);
     assert.equal(await page.locator('#pools > li[data-key="gpu0"] .track.no-reading').count(), 1);
+    const slanted = await page.evaluate(() =>
+      [...document.querySelectorAll("#report .main")]
+        .filter((n) => getComputedStyle(n).fontStyle === "italic")
+        .map((n) => n.textContent));
+    const reserved = ["294 MiB", "512 MiB"];
+    const peaks = Array(3).fill("3,484 MiB");
+    assert.deepEqual(slanted, [...reserved, ...peaks, "231 MiB", "0.0%", "63 MiB", "16.7%"]);
     assert.equal(await page.locator("#active tr").count(), 2);
     assert.match(await page.locator("#groups").innerText(), /Paused/);
   },

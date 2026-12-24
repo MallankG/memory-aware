@@ -148,7 +148,7 @@ button[aria-disabled="true"] {
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: 0.875rem 1.5rem; }
 #overview { grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); }
 .more { display: block; white-space: pre-line; }
-#overview > .warn, #overview > .bad { border-left: 4px solid; padding-left: 0.75rem; }
+#overview > div { border-left: 4px solid transparent; padding-left: 0.75rem; }
 #overview > .warn { border-color: var(--warn); }
 #overview > .bad { border-color: var(--bad); }
 #overview > .warn .main { color: var(--warn); font-weight: 600; }
@@ -158,17 +158,15 @@ button[aria-disabled="true"] {
 
 .kind {
   display: inline-block;
-  padding: 0 0.375rem;
-  border: 1px solid transparent;
   border-radius: 0.25rem;
   color: var(--quiet);
   font-size: 0.75rem;
   font-weight: 400;
   line-height: 1.4;
 }
-.kind.measured { border-color: var(--control); color: var(--text); }
-.kind.forecast { border: 1px dashed var(--control); color: var(--text); font-style: italic; }
-.facts .forecast .main { font-style: italic; }
+.kind.measured, .kind.forecast { padding: 0 0.375rem; border: 1px solid var(--control); color: var(--text); }
+.kind.forecast { border-style: dashed; font-style: italic; }
+.forecast .main { font-style: italic; }
 .unknown { text-decoration: underline dotted; text-underline-offset: 0.2em; }
 
 #pools { display: grid; gap: 1.5rem; }
