@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Engine status</title>
+  <link rel="icon" href="/ui/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/ui/style.css">
+  <script type="module" src="/ui/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#playground">Skip to the playground</a>
+  <header>
+    <h1>Engine status</h1>
+  </header>
+  <noscript><p class="notice">This page needs JavaScript to read the status of the service.</p></noscript>
+  <p id="announcer" class="visually-hidden" role="status"></p>
+
+  <main>
+    <section id="status" aria-labelledby="status-title">
+      <h2 id="status-title" class="visually-hidden">Service</h2>
+
+      <!-- No input has a name, so a key cannot end up in an address. -->
+      <form id="key-form" autocomplete="off">
+        <div class="field">
+          <label for="operator-key">Operator key</label>
+          <input id="operator-key" type="password" autocomplete="off" spellcheck="false"
+                 aria-describedby="operator-key-hint key-error">
+        </div>
+        <button type="submit" class="primary">Show status</button>
+        <p id="operator-key-hint" class="hint">Kept in this tab's memory only. Reloading the page forgets it.</p>
+        <p id="key-error" class="error" role="alert"></p>
+      </form>
+
+      <div id="connected" hidden>
+        <div id="freshness-bar">
+          <p id="freshness"></p>
+          <div class="actions">
+            <button type="button" id="refresh">Refresh now</button>
+            <button type="button" id="pause">Pause updates</button>
+            <button type="button" id="forget">Forget key</button>
+          </div>
+        </div>
+
+        <div id="report" hidden>
+          <section aria-labelledby="overview-title">
+            <h3 id="overview-title">Overview <span class="stale-tag">Stale</span></h3>
+            <dl id="overview" class="facts"></dl>
+          </section>
+
+          <section aria-labelledby="capacity-title">
+            <h3 id="capacity-title">Capacity <span class="stale-tag">Stale</span></h3>
+            <p class="hint">
+              <span class="kind measured">Measured</span> is read from the machine now.
+              <span class="kind forecast">Forecast</span> is what running requests may need if every
+              reply uses its full limit. Memory can be counted in both.
+            </p>
+            <p id="pools-empty" class="empty">No capacity reported yet.</p>
+            <ul id="pools"></ul>
+          </section>
+
+          <section aria-labelledby="waiting-title">
+            <h3 id="waiting-title">Waiting requests <span class="stale-tag">Stale</span></h3>
+            <p id="waiting-empty" class="empty">No request is waiting.</p>
+            <table id="waiting-table" role="table" aria-labelledby="waiting-title">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">Request</th>
+                  <th role="columnheader" scope="col">Client</th>
+                  <th role="columnheader" scope="col">Class</th>
+                  <th role="columnheader" scope="col">Why it waits</th>
+                  <th role="columnheader" scope="col">Tokens</th>
+                  <th role="columnheader" scope="col">Peak memory <span class="kind forecast">Forecast</span></th>
+                  <th role="columnheader" scope="col">Action</th>
+                </tr>
+              </thead>
+              <tbody id="waiting" role="rowgroup"></tbody>
+            </table>
+          </section>
+
+          <section aria-labelledby="active-title">
+            <h3 id="active-title">Active requests <span class="stale-tag">Stale</span></h3>
+            <p id="active-empty" class="empty">No request is active.</p>
+            <table id="active-table" role="table" aria-labelledby="active-title">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">Request</th>
+                  <th role="columnheader" scope="col">Client</th>
+                  <th role="columnheader" scope="col">Class</th>
+                  <th role="columnheader" scope="col">State</th>
+                  <th role="columnheader" scope="col">Tokens</th>
+                  <th role="columnheader" scope="col">Group</th>
+                  <th role="columnheader" scope="col">Action</th>
+                </tr>
+              </thead>
+              <tbody id="active" role="rowgroup"></tbody>
+            </table>
+          </section>
+
+          <section aria-labelledby="groups-title">
+            <h3 id="groups-title">Active groups <span class="stale-tag">Stale</span></h3>
+            <p class="hint">Requests in one group advance together, one step at a time.</p>
+            <p id="groups-empty" class="empty">No group is active.</p>
+            <table id="groups-table" role="table" aria-labelledby="groups-title">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">Group</th>
+                  <th role="columnheader" scope="col">Class</th>
+                  <th role="columnheader" scope="col">State</th>
+                  <th role="columnheader" scope="col">Requests</th>
+                  <th role="columnheader" scope="col">Reserved <span class="kind forecast">Forecast</span></th>
+                  <th role="columnheader" scope="col">Padding <span class="kind forecast">Forecast</span></th>
+                </tr>
+              </thead>
+              <tbody id="groups" role="rowgroup"></tbody>
+            </table>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section id="playground" aria-labelledby="playground-title" tabindex="-1">
+      <h2 id="playground-title">Playground</h2>
+      <p class="hint">Each message is answered on its own. Nothing is saved.</p>
+      <form id="chat-form" autocomplete="off">
+        <div class="columns">
+          <div class="field">
+            <label for="chat-key">Key</label>
+            <input id="chat-key" type="password" autocomplete="off" spellcheck="false"
+                   aria-describedby="chat-key-hint chat-error">
+            <p id="chat-key-hint" class="hint">Any key. Leave it empty to use the operator key above.</p>
+          </div>
+          <div class="field">
+            <label for="chat-model">Model</label>
+            <input id="chat-model" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"
+                   aria-describedby="chat-model-hint">
+            <p id="chat-model-hint" class="hint">Leave it empty to use the loaded model.</p>
+          </div>
+        </div>
+        <div class="field">
+          <label for="chat-message">Message</label>
+          <textarea id="chat-message" rows="4" aria-describedby="chat-error"></textarea>
+        </div>
+        <div class="actions">
+          <button type="submit" id="send" class="primary">Send</button>
+          <button type="button" id="stop" aria-disabled="true">Stop</button>
+        </div>
+        <p id="chat-error" class="error" role="alert"></p>
+      </form>
+      <h3 id="reply-title">Reply</h3>
+      <p id="reply-state" role="status">No reply yet.</p>
+      <p id="reply-id" class="hint" hidden></p>
+      <div id="reply" role="group" aria-labelledby="reply-title"></div>
+    </section>
+  </main>
+
+  <dialog id="cancel-dialog" aria-labelledby="cancel-title" aria-describedby="cancel-text">
+    <h2 id="cancel-title">Cancel this request?</h2>
+    <p id="cancel-text"></p>
+    <div class="actions">
+      <button type="button" id="cancel-keep">Keep it</button>
+      <button type="button" id="cancel-confirm" class="primary">Cancel request</button>
+    </div>
+  </dialog>
+</body>
+</html>
