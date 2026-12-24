@@ -147,7 +147,7 @@ class Call:
         for index, chunk in enumerate(chunks or ()):
             more = index < len(chunks or ()) - 1
             self.send_body(chunk, more=more)
-        given = {"authorization": f"Bearer {key}", **(headers or {})}
+        given = {"host": "127.0.0.1:9000", "authorization": f"Bearer {key}", **(headers or {})}
         scope = {
             "type": "http",
             "asgi": {"version": "3.0", "spec_version": "2.3"},
@@ -187,6 +187,7 @@ class Call:
 
     async def until(self, text: bytes) -> None:
         while text not in self.body:
+            assert not self.task.done(), f"the reply ended without {text!r}: {self.status}"
             self.changed.clear()
             await self.changed.wait()
 
@@ -226,6 +227,8 @@ def text_of(frames: Sequence[Any]) -> str:
 async def serve(context: GatewayContext) -> AsyncIterator[str]:
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
+    # Requests are refused unless they name the real port.
+    context = replace(context, port=listener.getsockname()[1])
     server = uvicorn.Server(
         uvicorn.Config(create_app(context), log_level="warning", lifespan="off")
     )
