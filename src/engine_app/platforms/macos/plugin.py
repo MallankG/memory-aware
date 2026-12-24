@@ -27,7 +27,8 @@ def probe() -> Availability:
     return check_support(sys.platform, platform.machine(), platform.mac_ver()[0], translated)
 
 
-def create() -> Platform:
+def create(*, separate_gpu: bool = False) -> Platform:
+    """`separate_gpu` changes nothing, because Apple silicon has one shared memory."""
     return MacPlatform(helper=find_helper())
 
 
