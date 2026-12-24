@@ -56,9 +56,10 @@ class RoutingClient:
         workers: WorkerRegistry,
         requests: RequestRegistry,
         *,
-        status_timeout_s: float = 2.0,
+        status_timeout_s: float = 5.0,
         control_timeout_s: float = 10.0,
     ) -> None:
+        """A busy worker shows its last report after 2 seconds, so wait longer than that."""
         self._workers = workers
         self._requests = requests
         self._status_timeout_s = status_timeout_s
@@ -78,6 +79,12 @@ class RoutingClient:
         Otherwise a client would hear that the model does not exist, and would not try again.
         """
         return self._workers.aliases
+
+    @property
+    def restarts(self) -> int:
+        """Of all workers together."""
+        workers = [self._workers.worker(alias) for alias in self._workers.aliases]
+        return sum(max(0, worker.starts - 1) for worker in workers if worker is not None)
 
     async def submit(self, request: Submit) -> AsyncGenerator[RequestEvent]:
         request_id = request.request_id
@@ -121,6 +128,7 @@ class RoutingClient:
         return merge_reports(
             {alias: self._workers.state(alias) for alias in aliases},
             dict(zip(running, reports, strict=True)),
+            {alias: self._workers.held(alias) for alias in aliases},
             self._workers.budgets,
             self._workers.generation,
         )

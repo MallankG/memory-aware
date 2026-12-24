@@ -89,6 +89,10 @@ class SimWorker:
 
     # ManagedWorker
 
+    @property
+    def ended(self) -> bool:
+        return self.starts > 0 and self._client is None
+
     async def start(self) -> None:
         self._begin()
         await asyncio.sleep(0)
@@ -101,6 +105,10 @@ class SimWorker:
         await asyncio.sleep(0)
         if self.stop_error is not None:
             raise self.stop_error
+        self._end()
+
+    def give_up(self) -> None:
+        """The process is gone and no other follows."""
         self._end()
 
     def restart(self) -> None:

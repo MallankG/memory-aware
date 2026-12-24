@@ -63,6 +63,10 @@ class ProcessWorker:
 
     # ManagedWorker
 
+    @property
+    def ended(self) -> bool:
+        return self._life is not None and self._life.done()
+
     async def start(self) -> None:
         await self._spawn()
         self._life = asyncio.create_task(self._supervise())

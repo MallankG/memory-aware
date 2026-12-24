@@ -16,7 +16,7 @@ from typing import Protocol
 from engine_app.contracts.enums import WorkerState
 from engine_app.contracts.errors import ApiError, ErrorCode
 from engine_app.contracts.gateway import WorkerClient
-from engine_app.contracts.memory import Bytes, PoolId
+from engine_app.contracts.memory import MIB, Bytes, PoolId
 from engine_app.contracts.requests import ModelRef
 
 _log = logging.getLogger(__name__)
@@ -53,6 +53,11 @@ class ManagedWorker(WorkerClient, Protocol):
         """Processes started so far. Raised before the share is asked for."""
         ...
 
+    @property
+    def ended(self) -> bool:
+        """It was started, no process is left, and it will not start another by itself."""
+        ...
+
     async def start(self) -> None:
         """Start the first process. Loading may continue after this returns."""
         ...
@@ -83,8 +88,8 @@ def divide(budgets: Bytes, specs: Sequence[WorkerSpec]) -> dict[str, Share]:
         if needed > budget:
             raise ApiError(
                 ErrorCode.UNSAFE_BUDGET,
-                f"These models need at least {needed:,} bytes in pool {pool}. "
-                f"The budget is {budget:,}.",
+                f"These models need at least {-(-needed // MIB):,} MiB in pool {pool}. "
+                f"The budget is {budget // MIB:,} MiB.",
             )
         for spec in specs:
             extra = (budget - needed) * spec.weight // weights
@@ -186,6 +191,7 @@ class WorkerRegistry:
 
     def held(self, alias: str) -> Share:
         """The most this worker may be using now. Empty once it has certainly ended."""
+        self._collect(alias)
         return self._ledger.held(alias)
 
     def worker(self, alias: str) -> ManagedWorker | None:
@@ -204,6 +210,12 @@ class WorkerRegistry:
         """Changes whenever a new process starts for this alias."""
         entry = self._entries[alias]
         return entry.runs, entry.worker.starts if entry.worker else 0
+
+    def _collect(self, alias: str) -> None:
+        """Free the share of a worker that gave up, because no process of it is left."""
+        worker = self.worker(alias)
+        if worker is not None and worker.ended:
+            self._ledger.release(alias)
 
     # Starting and stopping
 
@@ -286,20 +298,24 @@ class WorkerRegistry:
             if not 0 < budget <= highest:
                 raise ApiError(
                     ErrorCode.INVALID_REQUEST,
-                    f"The budget of pool {pool} must be from 1 to {highest:,} bytes.",
+                    f"The budget of pool {pool} can be at most {highest // MIB:,} MiB.",
                 )
         return divide(budgets, self._specs)
 
     def settled(self) -> Mapping[str, ManagedWorker]:
-        """Workers that can change their share now. Raise ApiError if any is in between."""
+        """Workers that can change their share now. Raise ApiError if any is in between.
+
+        A worker that is stopped or gave up needs no message. It has no share any more.
+        """
         running = {}
         for alias, entry in self._entries.items():
-            if entry.worker is None:
+            self._collect(alias)
+            if entry.worker is None or entry.worker.ended:
                 continue
             if self.state(alias) not in _SETTLED:
                 raise ApiError(
                     ErrorCode.INVALID_STATE,
-                    f"Model {alias} is starting, stopping or failed. Try again later.",
+                    f"Model {alias} is starting, stopping or restarting. Try again later.",
                 )
             running[alias] = entry.worker
         return running

@@ -3,12 +3,15 @@
 No message reaches two workers at once, so the order matters. First every worker gives up
 what it will lose. Only when all have confirmed does any worker get more. Therefore the shares
 fit the pools at every moment, also if a worker or a reply is lost halfway.
+
+No change of several processes can be all or nothing. docs/adr/0020 lists what can be left
+over when something fails halfway. It is always less use than allowed, never more.
 """
 
 import asyncio
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from engine_app.contracts.errors import ApiError, ErrorCode
@@ -57,18 +60,27 @@ class BudgetControl:
         result = _merge(previews)
         if result.error is not None or isinstance(command, PreviewBudget):
             return result
-        refused = await self._shrink(workers, shares)
-        if refused is not None:
-            return refused
+        shrunk = await self._shrink(workers, shares)
+        if isinstance(shrunk, Reply):
+            return shrunk
         registry.commit(budgets, shares)
-        return await self._grow(workers, shares) or result
+        # What a worker did counts, not what its preview expected.
+        applied = [
+            shrunk.get(a, p.model_copy(update={"message": ""}))
+            for a, p in zip(workers, previews, strict=True)
+        ]
+        return await self._grow(workers, shares) or _merge(applied)
 
     async def _shrink(
         self, workers: Mapping[str, ManagedWorker], shares: Mapping[str, Share]
-    ) -> Reply | None:
-        """Take back what each worker will lose. Undo everything if one does not confirm."""
+    ) -> dict[str, Reply] | Reply:
+        """Take back what each worker will lose. Undo everything if one does not confirm.
+
+        Returns the answers by alias, or the one answer that stopped the change.
+        """
         before = {alias: self.registry.held(alias) for alias in workers}
         asked = []
+        done = {}
         for alias, worker in workers.items():
             smaller = {pool: min(size, shares[alias][pool]) for pool, size in before[alias].items()}
             if smaller == before[alias]:
@@ -77,13 +89,14 @@ class BudgetControl:
             reply = await self._send(ApplyBudget, alias, worker, smaller)
             if reply.error is None:
                 self.registry.hold(alias, smaller)
+                done[alias] = reply
                 continue
             for other in asked:
                 # Including the one that failed: only its answer may have been lost.
                 self.registry.hold(other, before[other])
                 await self._send(ApplyBudget, other, workers[other], before[other])
             return reply
-        return None
+        return done
 
     async def _grow(
         self, workers: Mapping[str, ManagedWorker], shares: Mapping[str, Share]
@@ -112,24 +125,33 @@ class BudgetControl:
         starts = worker.starts
         try:
             async with asyncio.timeout(self.timeout_s):
-                generation = (await worker.status()).generation
-                reply = await worker.control(
-                    command(call_id=uuid.uuid4().hex, budgets=share, generation=generation)
-                )
+                reply = await self._ask(command, worker, share, (await worker.status()).generation)
+                if reply.error is ErrorCode.STALE_VERSION and reply.generation is not None:
+                    # A busy worker shows its last report, which can be older than its settings.
+                    reply = await self._ask(command, worker, share, reply.generation)
         except Exception as error:
             _log.warning("model %s did not answer a budget change: %s", alias, type(error).__name__)
         else:
             if worker.starts == starts:
-                return reply
+                text = f"{alias}: {reply.message}" if reply.message else ""
+                return reply.model_copy(update={"message": text})
         return Reply(
             call_id="",
             error=ErrorCode.DEVICE_UNAVAILABLE,
             message=f"Model {alias} did not confirm the change.",
         )
 
+    @staticmethod
+    async def _ask(
+        command: _Command, worker: ManagedWorker, share: Share, generation: int
+    ) -> Reply:
+        return await worker.control(
+            command(call_id=uuid.uuid4().hex, budgets=share, generation=generation)
+        )
 
-def _merge(replies: list[Reply]) -> Reply:
-    """The first error, all blockers, and the projected use of all workers together."""
+
+def _merge(replies: Sequence[Reply]) -> Reply:
+    """The first error or all messages, all blockers, and the projected use of all together."""
     projected: Share = {}
     for reply in replies:
         for pool, size in reply.projected.items():
@@ -138,7 +160,7 @@ def _merge(replies: list[Reply]) -> Reply:
     return Reply(
         call_id="",
         error=first.error if first else None,
-        message=first.message if first else "",
+        message=first.message if first else " ".join(r.message for r in replies if r.message),
         projected=projected,
         blockers=tuple(blocker for reply in replies for blocker in reply.blockers),
     )

@@ -5,7 +5,7 @@ import logging
 import subprocess
 import sys
 from asyncio.subprocess import PIPE, Process
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,6 +13,7 @@ from engine_app.contracts.enums import ReasonCode, WorkerState
 from engine_app.contracts.errors import ProtocolError
 from engine_app.contracts.memory import Bytes
 from engine_app.contracts.messages import (
+    ApplyBudget,
     Control,
     FrameReader,
     Hello,
@@ -36,6 +37,9 @@ _log = logging.getLogger(__name__)
 CHECK_S = 1.0
 PROBE_S = 5.0
 EXIT_WAIT_S = 5.0
+NUMBERS_PER_START = 1_000_000
+RANGES = 1_000
+"""See first_number."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +74,15 @@ class _End:
     permanent: bool = False
 
 
+def first_number(starts: int) -> int:
+    """Where process number `starts` begins to count its groups and settings.
+
+    Every start has a range of its own, so an edit made before a restart never matches
+    something new. docs/adr/0028.
+    """
+    return 1 + ((starts - 1) % RANGES) * NUMBERS_PER_START
+
+
 def worker_command(platform: str | None = None) -> tuple[str, ...]:
     """The default lets the worker find the platform. "fake" has to be asked for."""
     command = (sys.executable, "-m", "engine_app.worker")
@@ -89,10 +102,13 @@ class SupervisedWorker:
         clock: Clock,
         command: Sequence[str],
         timing: Supervision | None = None,
+        victim_order: int = 0,
+        applied: Callable[[Bytes], None] | None = None,
     ) -> None:
         """`budget` is called before every Load, so a restart can get a different share.
 
         It returns bytes per pool, or None for automatic. See worker_command for `command`.
+        `applied` hears of every budget that the worker accepted while running.
         """
         self.link = link
         self._model = model
@@ -100,6 +116,8 @@ class SupervisedWorker:
         self._budget = budget
         self._clock = clock
         self._command = command
+        self._victim_order = victim_order
+        self._applied = applied
         self._starts = 0
         self._timing = timing or Supervision()
         self._stopping = asyncio.Event()
@@ -130,7 +148,10 @@ class SupervisedWorker:
         return await self.link.status()
 
     async def control(self, command: Control) -> Reply:
-        return await self.link.control(command)
+        reply = await self.link.control(command)
+        if isinstance(command, ApplyBudget) and reply.error is None and self._applied is not None:
+            self._applied(command.budgets)
+        return reply
 
     # Starting and stopping
 
@@ -144,8 +165,20 @@ class SupervisedWorker:
         return max(0, self._starts - 1)
 
     @property
+    def ended(self) -> bool:
+        """No process is left and none will follow. False before start()."""
+        return self._task is not None and self._task.done() and self._process is None
+
+    @property
     def pid(self) -> int | None:
         return self._process.pid if self._process is not None else None
+
+    def clients(self) -> set[str]:
+        """Clients with open requests."""
+        return self.link.clients()
+
+    def cancel_clients(self, clients: Collection[str], reason: ReasonCode) -> None:
+        self.link.cancel_clients(clients, reason)
 
     async def start(self) -> None:
         """Start the first process. Loading goes on after this returns."""
@@ -246,7 +279,17 @@ class SupervisedWorker:
 
             self.link.attach(send)
             send(Hello())
-            send(Load(model=self._model, budgets=self._own_budget(), limits=self._limits))
+            first = first_number(self._starts)
+            send(
+                Load(
+                    model=self._model,
+                    budgets=self._own_budget(),
+                    limits=self._limits,
+                    first_generation=first,
+                    first_group_id=first,
+                    victim_order=self._victim_order,
+                )
+            )
             watchdog = asyncio.create_task(self._watch(watch), name="watchdog")
             await self._read(process)
         finally:
