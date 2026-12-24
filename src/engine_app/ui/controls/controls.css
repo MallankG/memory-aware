@@ -1,0 +1,34 @@
+/* Only inside .live-controls. Colors come from the page, so both themes work. */
+.live-controls table {
+  border-collapse: collapse;
+  margin-block: 1rem;
+  width: 100%;
+}
+.live-controls caption {
+  font-weight: bold;
+  text-align: start;
+}
+.live-controls th,
+.live-controls td {
+  border-block-end: 1px solid;
+  overflow-wrap: anywhere;
+  padding: 0.4rem;
+  text-align: start;
+}
+.live-controls button,
+.live-controls input,
+.live-controls select {
+  font: inherit;
+  min-height: 2rem;
+}
+.live-controls input {
+  width: 8em;
+}
+.live-controls .lc-message {
+  min-height: 1.5em;
+}
+.live-controls .lc-error {
+  border-inline-start: 0.3rem solid;
+  font-weight: bold;
+  padding-inline-start: 0.5rem;
+}
