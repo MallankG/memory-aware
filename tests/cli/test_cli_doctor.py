@@ -174,7 +174,8 @@ def test_a_broken_check_hides_its_message() -> None:
 
     result = doctor.run_check(broken)
     assert result.outcome == "problem" and "secret" not in result.found
-    assert doctor.without_home("cannot open /home/me/x", Path("/home/me")) == "cannot open ~/x"
+    home = Path("/home/me")
+    assert doctor.without_home(f"cannot open {home / 'x'}", home) == f"cannot open {Path('~/x')}"
 
 
 def test_the_command_prints_every_check(
