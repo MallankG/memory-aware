@@ -1,5 +1,6 @@
 """Prices group layouts for both cache layouts. See PRD section 7."""
 
+from bisect import bisect_left
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -43,6 +44,8 @@ class LayoutMemoryModel:
         default_factory=dict, init=False, repr=False, compare=False
     )
     """Prices found before. A corrected model is a new object, so it starts without any."""
+    _sizes: tuple[int, ...] = field(default=(), init=False, repr=False, compare=False)
+    """Measured row lengths, shortest first. A row is priced as the next one that covers it."""
 
     def __post_init__(self) -> None:
         if self.geometry.block_tokens < 1 or self.geometry.bytes_per_token < 0:
@@ -52,6 +55,8 @@ class LayoutMemoryModel:
                 raise ValueError("a cells layout needs device_pool, separate from the cells pool")
         elif self.device_pool not in (None, self.geometry.pool):
             raise ValueError("a dense layout uses its cache pool for temporary memory")
+        sizes = sorted({point.positions for point in self.calibration.points})
+        object.__setattr__(self, "_sizes", tuple(sizes))
 
     @property
     def temporary_pool(self) -> PoolId:
@@ -72,6 +77,7 @@ class LayoutMemoryModel:
 
     def transient_of(self, kind: OperationKind, rows: int, longest: int, chunk: int) -> Bytes:
         """As `transient`, for a group of this size after the operation."""
+        longest = self._covering(longest)
         key = kind, rows, longest, chunk
         price = self._prices.get(key)
         if price is None:
@@ -175,10 +181,15 @@ class LayoutMemoryModel:
         A price depends on the capacity of a row and on the measured size that covers it. The
         longest row with both the same has the same price.
         """
-        sizes = {point.positions for point in self.calibration.points}
         end = _capacity(row, self.geometry.block_tokens)
-        covering = min((size for size in sizes if size >= row.positions), default=end)
-        return RowShape(max(1, min(end, covering) - 1), 1)
+        covering = self._covering(row.positions)
+        longest = min(end, covering)
+        return RowShape(longest - 1, 1) if longest > 1 else row
+
+    def _covering(self, positions: int) -> int:
+        """The measured length that sets the price, or the length itself if none covers it."""
+        at = bisect_left(self._sizes, positions)
+        return self._sizes[at] if at < len(self._sizes) else positions
 
     def extend(self, group: GroupShape) -> "_Extension":
         capacities = self._capacities(group)
