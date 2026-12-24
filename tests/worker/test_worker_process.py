@@ -181,3 +181,13 @@ def test_prs_05_a_stopped_pressure_source_is_reported_and_holds_new_work(start: 
     assert status.report.pressure is PressureLevel.CONSTRAINED
     waiting = peer.until(lambda x: isinstance(x, m.Queued) and x.reason is not None)
     assert isinstance(waiting, m.Queued) and waiting.reason is ReasonCode.WAIT_PRESSURE
+
+
+def test_the_real_program_creates_its_platform_after_the_backend(start: Start) -> None:
+    """With the other order, system memory beside the GPU would be called "unified"."""
+    _, peer = start("gpu")
+    peer.load()
+    peer.send(m.GetStatus(call_id="s"))
+    status = peer.until(lambda x: isinstance(x, m.Status))
+    assert isinstance(status, m.Status)
+    assert {pool.id for pool in status.report.pools} == {"host", "gpu:0", "cells:gpu:0"}

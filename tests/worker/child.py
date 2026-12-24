@@ -9,11 +9,12 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Literal, Never
 
 from engine_app import discovery
-from engine_app.backends.fake.backend import FakeBackend
+from engine_app.backends.fake.backend import FakeBackend, FakeConfig
 from engine_app.contracts.backend import Availability, BackendPlugin, ModelInfo, StepResult
 from engine_app.contracts.enums import PressureLevel, WorkerState
 from engine_app.contracts.errors import BackendError, DeviceLost
@@ -23,7 +24,7 @@ from engine_app.contracts.platform import PressureEvent
 from engine_app.contracts.requests import ModelRef
 from engine_app.platforms.common.system_clock import SystemClock
 from engine_app.platforms.fake.platform import FakePlatform
-from engine_app.worker.__main__ import create_platform, serve
+from engine_app.worker.__main__ import find_platform, serve
 
 
 class Noisy(FakeBackend):
@@ -90,6 +91,7 @@ BACKENDS: dict[str, Callable[[], FakeBackend]] = {
     "broken": Broken,
     "crashing": Crashing,
     "slow-to-load": SlowToLoad,
+    "gpu": partial(FakeBackend, FakeConfig(layout="cells", pool="gpu:0")),
 }
 
 
@@ -104,13 +106,13 @@ def main(arguments: Sequence[str]) -> int:
     if name == "other-version":
         other_version()
     if name == "sensor":
-        return serve(lambda: Sensor(Path("unused"), SystemClock()))
+        return serve(lambda: partial(Sensor, Path("unused"), SystemClock()))
     if name == "real":
         # Every rule for a real backend applies, because it is not called "fake".
         plugin = BackendPlugin("real", lambda: Availability(True), FakeBackend)
-        return serve(lambda: create_platform("fake"), {"real": plugin})
+        return serve(lambda: find_platform("fake"), {"real": plugin})
     plugin = BackendPlugin("fake", lambda: Availability(True), BACKENDS[name])
-    return serve(lambda: create_platform("fake"), {**discovery.backends(), "fake": plugin})
+    return serve(lambda: find_platform("fake"), {**discovery.backends(), "fake": plugin})
 
 
 if __name__ == "__main__":
