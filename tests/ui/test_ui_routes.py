@@ -12,6 +12,7 @@ from engine_app.gateway.fake import fake_context
 from engine_app.platforms.fake.clock import FakeClock
 
 STATIC = resources.files("engine_app.ui") / "static"
+CONTROLS = resources.files("engine_app.ui.controls")
 TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -31,7 +32,14 @@ async def client() -> AsyncIterator[httpx.AsyncClient]:
 def paths() -> dict[str, str]:
     """Every file in the folder and the address it must have."""
     names = [item.name for item in STATIC.iterdir()]
-    return {name: "/" if name == "index.html" else f"/ui/{name}" for name in names}
+    page = {name: "/" if name == "index.html" else f"/ui/{name}" for name in names}
+    controls = [item.name for item in CONTROLS.iterdir() if item.name.endswith((".js", ".css"))]
+    assert not set(controls) & set(page)
+    return page | {name: f"/ui/controls/{name}" for name in controls}
+
+
+def content(name: str) -> bytes:
+    return (CONTROLS if name.startswith("controls.") else STATIC).joinpath(name).read_bytes()
 
 
 async def test_ui_01_every_file_is_served_without_a_key(client: httpx.AsyncClient) -> None:
@@ -39,7 +47,7 @@ async def test_ui_01_every_file_is_served_without_a_key(client: httpx.AsyncClien
     for name, path in paths().items():
         response = await client.get(path)
         assert response.status_code == 200, path
-        assert response.content == (STATIC / name).read_bytes()
+        assert response.content == content(name)
         assert response.headers["content-type"] == TYPES[Path(name).suffix]
 
 
@@ -87,6 +95,7 @@ async def test_ui_01_page_uses_nothing_external_and_nothing_inline(
         text = (await client.get(path)).text
         if name.endswith(".js"):
             assert set(re.findall(r'from "\./([^"]+)"', text)) <= set(paths())
+            assert set(re.findall(r'from "(/[^"]+)"', text)) <= set(paths().values())
             assert "http" not in text
         if name.endswith(".css"):
             assert "url(" not in text and "@import" not in text

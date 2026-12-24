@@ -14,11 +14,14 @@ from engine_app.contracts.enums import ReasonCode, WorkerState
 from engine_app.contracts.errors import ErrorCode
 from engine_app.contracts.memory import MIB, UNIFIED, Bytes
 from engine_app.contracts.requests import Limits, ModelRef
+from engine_app.gateway.app import supervisor as supervisor_module
 from engine_app.gateway.app.link import WorkerLink
 from engine_app.gateway.app.supervisor import (
+    NUMBERS_PER_START,
     SupervisedWorker,
     Supervision,
     WorkerFailed,
+    first_number,
     worker_command,
 )
 from engine_app.platforms.common.system_clock import SystemClock
@@ -38,6 +41,8 @@ async def supervised(
     clock: SystemClock | FakeClock | None = None,
     model: ModelRef = MODEL,
     budget: Callable[[], Bytes | None] = lambda: None,
+    victim_order: int = 0,
+    applied: Callable[[Bytes], None] | None = None,
 ) -> AsyncIterator[tuple[WorkerLink, SupervisedWorker]]:
     clock = clock or SystemClock()
     link = WorkerLink(model.alias, clock, "estimated", tokenization_jobs=2)
@@ -49,6 +54,8 @@ async def supervised(
         clock=clock,
         command=command or worker_command("fake"),
         timing=Supervision(first_backoff_s=0.05, load_attempts=3),
+        victim_order=victim_order,
+        applied=applied,
     )
     await supervisor.start()
     try:
@@ -221,17 +228,23 @@ async def test_loading_may_be_silent_but_not_forever() -> None:
 async def test_a_late_status_answer_shows_the_last_values() -> None:
     clock = FakeClock()
     async with supervised(child("stuck"), clock) as (link, supervisor):
+        assert supervisor.status_at is None
         await supervisor.wait_started()
         fresh = await link.status()
+        measured_at = supervisor.status_at
+        assert measured_at is not None and measured_at == clock.monotonic()
         assert fresh.model == "fake" and fresh.pools and "busy" not in fresh.state_reason
         request = await stick(link)
         late = asyncio.create_task(link.status())
         await advance_until(clock, 2.0, late.done)
         assert late.result().pools == fresh.pools
         assert "busy" in late.result().state_reason
+        assert supervisor.status_at == measured_at
+        assert clock.monotonic() - measured_at >= 2
         assert supervisor.pid is not None and not request.done()
         supervisor.kill()
         await request
+        await eventually(lambda: supervisor.status_at is None)
 
 
 async def test_stopping_lets_running_work_finish_and_refuses_new_work() -> None:
@@ -279,6 +292,46 @@ async def test_a_restart_asks_for_its_budget_again_after_it_was_counted() -> Non
         await eventually(lambda: supervisor.restarts == 1 and link.state is WorkerState.READY)
         assert (await supervisor.status()).pools[0].budget == 2_048 * MIB
         assert asked == [1, 2]
+
+
+async def test_every_start_gets_its_own_numbers_and_the_place_of_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[m.Load] = []
+
+    def record(message: m.ToWorker) -> bytes:
+        if isinstance(message, m.Load):
+            sent.append(message)
+        return m.encode(message)
+
+    monkeypatch.setattr(supervisor_module, "encode", record)
+    async with supervised(victim_order=2) as (link, supervisor):
+        await supervisor.wait_started()
+        assert not supervisor.ended
+        supervisor.kill()
+        await eventually(lambda: supervisor.restarts == 1 and link.state is WorkerState.READY)
+    assert supervisor.ended
+    found = [(load.first_generation, load.first_group_id, load.victim_order) for load in sent]
+    assert found == [(1, 1, 2), (1_000_001, 1_000_001, 2)]
+    assert first_number(1000) + NUMBERS_PER_START - 1 == 10**9 and first_number(1001) == 1
+
+
+async def test_only_an_accepted_budget_is_remembered() -> None:
+    accepted: list[Bytes] = []
+    async with supervised(applied=accepted.append) as (link, supervisor):
+        answers = [m.Reply(call_id="x", error=ErrorCode.UNSAFE_BUDGET), m.Reply(call_id="x")]
+
+        async def control(command: m.Control) -> m.Reply:
+            return answers.pop(0)
+
+        link.control = control  # type: ignore[method-assign]
+        for size in (1, 2):
+            await supervisor.control(
+                m.ApplyBudget(call_id="x", budgets={UNIFIED: size}, generation=1)
+            )
+        answers.append(m.Reply(call_id="x"))
+        await supervisor.control(m.PreviewBudget(call_id="x", budgets={UNIFIED: 3}, generation=1))
+    assert accepted == [{UNIFIED: 2}]
 
 
 async def test_the_alias_stays_listed_while_loading_restarting_and_stopped() -> None:

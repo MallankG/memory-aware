@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from engine_app.contracts.enums import PressureLevel, ReasonCode, RequestState, WorkerState
 from engine_app.contracts.errors import ApiError
-from engine_app.contracts.gateway import GatewayContext, Principal, RequestRecord
+from engine_app.contracts.gateway import GatewayContext, Principal, RequestRecord, WorkerClient
 from engine_app.contracts.platform import Clock
 from engine_app.contracts.status import StatusReport
 
@@ -31,6 +31,16 @@ _STATE_TEXT = {
 _WITHOUT_MODEL = {WorkerState.STARTING, WorkerState.LOADING, WorkerState.FAILED}
 
 
+def measured_at(worker: WorkerClient, clock: Clock) -> float:
+    """When the report that `status()` just returned was made.
+
+    During a long step, a client answers with an older report. The contract does not say how
+    old, so a client can tell it with an optional `status_at`.
+    """
+    at = getattr(worker, "status_at", None)
+    return at if isinstance(at, float) else clock.monotonic()
+
+
 async def _done_within[T](clock: Clock, seconds: float, task: asyncio.Task[T]) -> bool:
     """Wait for a task without canceling it when time runs out."""
     timer = asyncio.create_task(clock.sleep(seconds))
@@ -45,7 +55,8 @@ class StatusReader:
     """Asks for one report at a time and remembers the last one."""
 
     def __init__(self) -> None:
-        self._last: tuple[StatusReport, float] | None = None
+        self._last: tuple[StatusReport, float, float] | None = None
+        """The report, when it was made and when it arrived."""
         self._call: tuple[asyncio.Task[None], float] | None = None
 
     async def read(self, context: GatewayContext) -> tuple[StatusReport, float | None]:
@@ -60,8 +71,8 @@ class StatusReader:
 
         now, state = clock.monotonic(), context.worker.state
         if self._last is not None:
-            report, at = self._last
-            if at >= asked_at:
+            report, at, arrived = self._last
+            if arrived >= asked_at:
                 return report, now - at
             if state not in _WITHOUT_MODEL:
                 if report.state is not state:
@@ -78,7 +89,8 @@ class StatusReader:
             # Only the type is logged. A message could quote private data.
             _log.warning("the worker gave no status: %s", type(error).__name__)
         else:
-            self._last = report, context.clock.monotonic()
+            clock = context.clock
+            self._last = report, measured_at(context.worker, clock), clock.monotonic()
 
 
 def _without_report(state: WorkerState, model: str | None) -> StatusReport:

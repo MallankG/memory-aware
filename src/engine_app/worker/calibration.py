@@ -10,6 +10,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
+from engine_app.contracts.backend import Availability
 from engine_app.contracts.platform import Platform
 from engine_app.contracts.requests import ModelRef
 from engine_app.memory import CalibrationTable
@@ -22,8 +23,13 @@ LIBRARIES: Mapping[str, tuple[str, ...]] = {
 """Packages whose version changes how much memory a backend uses."""
 
 
+def device_of(probe: Availability) -> str:
+    """What the backend says about its device, for `calibration_source`."""
+    return probe.device or probe.reason
+
+
 def calibration_source(model: ModelRef, device: str) -> str:
-    """The facts a table depends on. `device` is what the backend's probe reported."""
+    """The facts a table depends on. `device` comes from `device_of`."""
     m = machine()
     versions = [
         f"{name} {m.packages[name]}"

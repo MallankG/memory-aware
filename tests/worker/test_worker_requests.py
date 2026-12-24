@@ -14,9 +14,12 @@ from engine_app.backends.fake.backend import FakeBackend
 from engine_app.backends.fake.tokenizer import FakeTokenizer
 from engine_app.contracts import messages as m
 from engine_app.contracts.backend import Availability, BackendPlugin, StepResult
-from engine_app.contracts.enums import ReasonCode
+from engine_app.contracts.enums import ReasonCode, ServiceClass
 from engine_app.contracts.errors import DeviceLost, ErrorCode, PromptRejected
+from engine_app.contracts.memory import MIB, UNIFIED
+from engine_app.contracts.messages import Control
 from engine_app.contracts.requests import ChatMessage
+from engine_app.contracts.status import StatusReport
 from engine_app.platforms.common.system_clock import SystemClock
 from engine_app.platforms.fake.platform import FakePlatform
 from engine_app.worker.host import Host
@@ -224,8 +227,9 @@ def test_prs_04_a_lost_device_also_fails_what_is_still_being_tokenized(running: 
     assert backend.step_gate.reached.wait(PATIENCE_S)
     peer.send(submit("unknown", text="hold"), submit("waiting"))
     assert backend.tokenizer_gate.reached.wait(PATIENCE_S)
-    peer.send(m.PauseGroup(call_id="seen", group_id=1, version=1))
-    peer.until(lambda x: isinstance(x, m.Reply) and x.call_id == "seen")
+    # The reader answers this itself, so by then it has also read both requests.
+    peer.send(m.Hello())
+    peer.until(lambda x: isinstance(x, m.Hello))
     backend.step_gate.opened.set()
     peer.until_end()
     assert running.wait() == 1
@@ -251,10 +255,73 @@ def test_a_drain_ends_waiting_work_and_lets_running_work_finish(running: Running
     assert running.wait() == 0
 
 
-def test_live_controls_are_answered_even_though_they_do_not_exist_yet(running: Running) -> None:
-    running.peer.send(m.ApplyBudget(call_id="c", budgets={}, generation=1))
-    reply = running.peer.until(lambda x: isinstance(x, m.Reply))
-    assert isinstance(reply, m.Reply) and reply.error is ErrorCode.INVALID_STATE
+def answer(peer: Peer, control: Control) -> m.Reply:
+    peer.send(control)
+    found = peer.until(lambda x: isinstance(x, m.Reply) and x.call_id == control.call_id)
+    assert isinstance(found, m.Reply)
+    return found
+
+
+def status(peer: Peer) -> StatusReport:
+    peer.send(m.GetStatus(call_id="status"))
+    found = peer.until(lambda x: isinstance(x, m.Status))
+    assert isinstance(found, m.Status)
+    return found.report
+
+
+def test_every_live_control_reaches_the_engine(running: Running) -> None:
+    peer, budgets = running.peer, {UNIFIED: 4096 * MIB}
+    preview = answer(peer, m.PreviewBudget(call_id="1", budgets=budgets, generation=1))
+    assert (preview.error, preview.generation) == (None, 1) and preview.projected[UNIFIED] > 0
+    applied = answer(peer, m.ApplyBudget(call_id="2", budgets=budgets, generation=1))
+    assert (applied.error, applied.generation) == (None, 2)
+    report = status(peer)
+    assert report.generation == 2 and report.pools[0].budget == 4096 * MIB
+    unknown: list[Control] = [
+        m.SetClass(call_id="3", request_id="ghost", service_class=ServiceClass.NORMAL),
+        m.PauseGroup(call_id="4", group_id=9, version=1),
+        m.ResumeGroup(call_id="5", group_id=9, version=1),
+    ]
+    for control in unknown:
+        assert answer(peer, control).error is ErrorCode.REQUEST_NOT_FOUND
+
+
+def test_a_control_without_an_engine_is_refused(tmp_path: Path) -> None:
+    host = Running(tmp_path)
+    host.peer.send(m.Hello())
+    early = m.ApplyBudget(call_id="c", budgets={UNIFIED: 4096 * MIB}, generation=1)
+    assert answer(host.peer, early).error is ErrorCode.INVALID_STATE
+    host.peer.send(m.Load(model=MODEL))
+    host.peer.until(lambda x: isinstance(x, m.Ready))
+    host.close()
+
+
+def test_an_edit_from_before_a_restart_is_refused(tmp_path: Path) -> None:
+    """The old process stood at generation 1 and group 1. This one replaces it."""
+    host = Running(tmp_path)
+    peer = host.peer
+    host.backend.hold_steps = True
+    first = 1_000_001
+    peer.send(m.Hello(), m.Load(model=MODEL, first_generation=first, first_group_id=first))
+    peer.until(lambda x: isinstance(x, m.Ready))
+    peer.send(submit("r1", tokens=1000))
+    assert host.backend.step_gate.reached.wait(PATIENCE_S)
+    old = m.ApplyBudget(call_id="budget", budgets={UNIFIED: 4096 * MIB}, generation=1)
+    peer.send(old, m.PauseGroup(call_id="group", group_id=1, version=1))
+    host.backend.hold_steps = False
+    host.backend.step_gate.opened.set()
+    replies: dict[str, m.Reply] = {}
+    while len(replies) < 2:
+        found = peer.until(lambda x: isinstance(x, m.Reply) and x.call_id in ("budget", "group"))
+        assert isinstance(found, m.Reply)
+        replies[found.call_id] = found
+    assert replies["budget"].error is ErrorCode.STALE_VERSION
+    assert replies["budget"].generation == first
+    assert replies["group"].error is ErrorCode.REQUEST_NOT_FOUND
+    report = status(peer)
+    assert report.generation == first
+    assert [(group.id, group.paused) for group in report.groups] == [(first, False)]
+    host.close()
 
 
 def test_requests_before_the_model_is_loaded_are_refused(tmp_path: Path) -> None:
