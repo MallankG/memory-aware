@@ -150,7 +150,7 @@ def awake() -> Iterator[None]:
     if sys.platform != "darwin":
         yield
         return
-    process = subprocess.Popen(["/usr/bin/caffeinate", "-ims", "-w", str(os.getpid())])
+    process = subprocess.Popen(["/usr/bin/caffeinate", "-ims", "-w", str(os.getpid())])  # noqa: S603
     try:
         yield
     finally:

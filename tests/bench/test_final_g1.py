@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from bench.journal import Entry
 from bench.metrics import RunResult
 from bench.target import RequestRecord
 from bench.targets import Spec
+from bench.trace import Trace
 from engine_app.contracts.enums import ServiceClass
 
 CONFIRMED = datetime(2000, 1, 1, tzinfo=UTC)
@@ -36,6 +38,12 @@ def simulated(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(g1_proof, "BASELINES", ("fifo",))
     monkeypatch.setattr(g1_proof, "TARGETS", ("fifo", "engine"))
     monkeypatch.setattr(g1_proof, "TRACES", ("uniform", "padding-heavy"))
+    monkeypatch.setattr(g1_proof, "BUILTIN", {n: partial(short, n) for n in BUILTIN})
+
+
+def short(name: str, seed: int, gap_s: float) -> Trace:
+    trace = BUILTIN[name](seed, gap_s)
+    return replace(trace, requests=trace.requests[-2:])
 
 
 def test_simulated_runs_never_pass(tmp_path: Path) -> None:
@@ -51,7 +59,7 @@ def test_a_stop_costs_one_round_and_the_next_start_continues(
     runs: list[tuple[str, int]] = []
     original = runner.run_here
 
-    def run_here(spec: Spec, trace: runner.Trace, run: int) -> RunResult:
+    def run_here(spec: Spec, trace: Trace, run: int) -> RunResult:
         runs.append((trace.name, run))
         return original(spec, trace, run)
 
@@ -66,8 +74,9 @@ def test_a_stop_costs_one_round_and_the_next_start_continues(
     second = prove(tmp_path, Spec(""), G1, quick=False)
     assert runs[:2] == [("uniform", 3), ("uniform", 3)], "rounds 0 to 2 are kept"
     assert runs[4:] == [("padding-heavy", n // 2) for n in range(10)]
-    (lost,) = second.measurements["rounds_not_used"]  # type: ignore[misc]
-    assert lost.startswith("uniform, round-03-try-01: 1 of 2 runs were done. The Mac ran on")
+    lost = second.measurements["rounds_not_used"]
+    assert isinstance(lost, list) and len(lost) == 1
+    assert lost[0].startswith("uniform, round-03-try-01: 1 of 2 runs were done. The Mac ran on")
 
     runs.clear()
     prove(tmp_path, Spec(""), G1, quick=False)
@@ -98,10 +107,10 @@ def test_only_outside_reasons_stop_a_round() -> None:
     assert "slept" in check_entry(replace(entry(), slept_s=60.0))
     assert "battery" in check_entry(replace(entry(), after=battery))
     assert "power mode" in check_entry(replace(entry(), after=low))
-    for bad in ({"outcome": "expired"}, {"error": "process died"}):
-        assert "longer gap" in check_entry(entry("fifo", **bad)), "before any engine run"
-        assert check_entry(entry("fifo", 1, **bad)) == ""
-        assert check_entry(entry("engine", **bad)) == "", "a bad engine run is a result"
+    for outcome, error in (("expired", ""), ("finished", "process died")):
+        assert "longer gap" in check_entry(entry("fifo", 0, outcome, error)), "no engine run yet"
+        assert check_entry(entry("fifo", 1, outcome, error)) == ""
+        assert check_entry(entry("engine", 0, outcome, error)) == "", "a bad run is a result"
 
 
 def test_the_committed_settings_keep_the_rules_of_the_gate(tmp_path: Path) -> None:
