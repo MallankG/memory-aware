@@ -11,6 +11,7 @@ from concurrent.futures.process import BrokenProcessPool
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from engine_app import discovery
@@ -20,6 +21,7 @@ from engine_app.worker.calibration import calibration_source, device_of
 
 from .calibration import sizes
 from .environment import code_version, condition, machine
+from .journal import Entry, Journal, Prepared
 from .metrics import RunResult
 from .report import Environment, ModelFacts, Report, build
 from .target import Recorder, Target, build_prompt, moments
@@ -64,7 +66,7 @@ def run_here(spec: Spec, trace: Trace, run: int) -> RunResult:
     return replay(create(spec), trace, clock, spec.target, run)
 
 
-def _in_child[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+def in_child[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     """Only a child imports a model library. MLX-LM lowers the open-file limit, for example."""
     context = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(max_workers=1, mp_context=context) as pool:
@@ -74,7 +76,7 @@ def _in_child[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -
 def run_in_process(spec: Spec, trace: Trace, run: int) -> RunResult:
     """A fresh process per run, so no cache, compiled code or memory carries over."""
     try:
-        return _in_child(run_here, spec, trace, run)
+        return in_child(run_here, spec, trace, run)
     except BrokenProcessPool:
         records = Recorder(trace, RealClock()).records
         return RunResult(spec.target, run, spec.simulated, records, error="process died")
@@ -167,11 +169,13 @@ def benchmark(
     progress: Callable[[str], None] = lambda message: None,
     pause_s: float = 0.0,
     calibration: Path | None = None,
+    journal: Journal | None = None,
 ) -> Report:
     """A real model is calibrated first, in its own process, if a target has a budget.
 
     `calibration` is a file that keeps the table, so later runs measure only what is missing.
     `pause_s` is a rest before every run, so that no system starts on a hotter machine.
+    `journal` keeps finished rounds, so that calling this again continues.
     """
     if not targets or len(set(targets)) != len(targets) or runs < 1:
         raise SetupError("needs at least one run and one or more different targets")
@@ -179,10 +183,13 @@ def benchmark(
         raise SetupError(f"unknown target {unknown[0]!r}, choose from {', '.join(TARGETS)}")
     if trace.resolution and trace.resolution.simulated and not spec.simulated:
         raise SetupError("this trace was resolved in simulated time, use the original trace")
-    if not spec.simulated and spec.calibration is None and set(targets) & set(PRICED):
+    prepared = journal.prepared() if journal else None
+    if prepared:
+        trace, spec = prepared.trace, replace(spec, calibration=prepared.calibration)
+    elif not spec.simulated and spec.calibration is None and set(targets) & set(PRICED):
         progress("measuring temporary memory, before any timed run")
         try:
-            table = _in_child(calibrate_here, spec, trace, calibration)
+            table = in_child(calibrate_here, spec, trace, calibration)
         except BrokenProcessPool as error:
             raise SetupError("the process that measures memory died. Was memory full?") from error
         spec = replace(spec, calibration=table)
@@ -192,7 +199,7 @@ def benchmark(
         if spec.simulated:
             _check(specs[name])
         else:
-            _in_child(_check, specs[name])
+            in_child(_check, specs[name])
 
     def probe(part: Trace) -> dict[str, float]:
         progress(f"measuring arrival times on {targets[0]}")
@@ -200,20 +207,33 @@ def benchmark(
 
     code = code_version()
     trace = resolve(trace, targets[0], spec.simulated, probe)
-    results, conditions = [], []
-    for run, name in order(targets, runs):
+    if journal and not prepared:
+        journal.prepare(Prepared(trace, spec.calibration))
+
+    def attempt(run: int, name: str) -> Entry:
         if pause_s:
             progress(f"pausing for {pause_s:g} s")
             time.sleep(pause_s)
         progress(f"run {run + 1} of {runs}: {name}")
-        conditions.append(condition())
-        results.append(execute(specs[name], trace, run))
+        before, wall, awake = condition(), time.time(), time.perf_counter()
+        result = execute(specs[name], trace, run)
+        # Only the wall clock goes on while a Mac sleeps.
+        slept = (time.time() - wall) - (time.perf_counter() - awake)
+        return Entry(before, condition(), max(0.0, slept), result)
+
+    entries: list[Entry] = []
+    for run in range(runs):
+        names = [name for number, name in order(targets, runs) if number == run]
+        if journal:
+            entries += journal.round(run, names, partial(attempt, run))
+        else:
+            entries += [attempt(run, name) for name in names]
     environment = Environment(
         datetime.now(UTC).isoformat(timespec="seconds"),
         machine(),
-        tuple(conditions),
+        tuple(entry.before for entry in entries),
         code,
         pause_s,
     )
     facts = ModelFacts(spec.backend, spec.alias, spec.revision)
-    return build(trace, facts, results, environment, spec.calibration)
+    return build(trace, facts, [entry.result for entry in entries], environment, spec.calibration)
