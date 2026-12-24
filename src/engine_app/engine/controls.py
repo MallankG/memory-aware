@@ -53,9 +53,11 @@ if TYPE_CHECKING:
 
 type Facts = Mapping[PoolId, PoolFacts]
 
-LOWEST_BUDGET = 1024 * MIB
 HIGHEST_PERCENT: dict[PoolKind, int] = {"unified": 75, "host": 75, "device": 95}
-"""Allowed range of a budget, from the table in PRD section 7."""
+"""Highest budget, from the table in PRD section 7.
+
+The lowest budget there is for a whole pool, so the gateway checks it. This worker may hold
+only a share of the pool, which can be smaller. Here the work and the model set the limit."""
 
 
 def answer(engine: "Engine", command: Control, reply: Callable[[Reply], None]) -> None:
@@ -199,11 +201,8 @@ def _out_of_range(engine: "Engine", budgets: Bytes) -> str | None:
             known = ", ".join(pools)
             return f"Only these pools have a budget that can change: {known}."
         highest = pool.total * HIGHEST_PERCENT.get(pool.kind, 0) // 100
-        if not LOWEST_BUDGET <= budget <= highest:
-            return (
-                f"The budget of {name} must be from {LOWEST_BUDGET // MIB:,} "
-                f"to {highest // MIB:,} MiB."
-            )
+        if budget > highest:
+            return f"The budget of {name} can be at most {highest // MIB:,} MiB."
     return None
 
 

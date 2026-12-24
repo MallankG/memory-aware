@@ -22,6 +22,7 @@ max(W + K, A + max(0, K - L)) + T + H <= new budget
 - All pools of a request change together, or none does.
 - A larger budget needs no check beyond the allowed range. It makes no running work less safe.
 - The cells of a llama.cpp model have no budget to change, because they were allocated at load. They count in W of their device pool, as in section 7, so K is not added there.
+- The gateway refuses a budget below 1,024 MiB, the lowest for a whole pool. The worker does not, because with several workers it holds only a share. It refuses more than the highest percentage of the pool.
 - If no calibration covers the running work, a lower budget is refused.
 - The interactive reserve is not part of the check. It holds no work.
 - Waiting requests hold no memory, so they never block a change. Those that could never fit the new budget end at once with `budget_exceeded`, because MEM-5 does not let impossible work wait. A preview says how many.

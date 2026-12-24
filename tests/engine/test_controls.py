@@ -420,15 +420,22 @@ async def test_a_model_that_does_not_fit_has_no_blockers() -> None:
     assert "without running work" in reply.message
 
 
-async def test_the_allowed_range_is_named() -> None:
+async def test_the_highest_budget_is_named() -> None:
     h = ControlHarness()
-    for wrong in (1023, 18_433):  # 75% of 24 GiB is 18,432 MiB.
-        reply = await h.ask(h.apply(unified=wrong))
-        assert reply.error is ErrorCode.INVALID_REQUEST
-        assert "from 1,024 to 18,432 MiB" in reply.message
+    reply = await h.ask(h.apply(unified=18_433))  # 75% of 24 GiB is 18,432 MiB.
+    assert reply.error is ErrorCode.INVALID_REQUEST
+    assert "at most 18,432 MiB" in reply.message
     assert (await h.ask(h.apply(typo=4096))).error is ErrorCode.INVALID_REQUEST
     assert (await h.ask(h.apply())).error is ErrorCode.INVALID_REQUEST
     assert h.budgets() == {UNIFIED: 8192} and h.engine.report().generation == 1
+
+
+async def test_a_share_of_a_pool_may_be_below_the_lowest_budget_of_a_whole_pool() -> None:
+    h = ControlHarness(FakeConfig(weights=200 * MIB))
+    assert (await h.ask(h.apply(unified=900))).error is None
+    assert h.budgets() == {UNIFIED: 900}
+    reply = await h.ask(h.apply(2, unified=300))
+    assert reply.error is ErrorCode.UNSAFE_BUDGET and h.budgets() == {UNIFIED: 900}
 
 
 async def test_mem_05_waiting_requests_that_can_never_fit_end_at_once() -> None:

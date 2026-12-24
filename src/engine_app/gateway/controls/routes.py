@@ -28,6 +28,9 @@ from engine_app.gateway.deps import Context, Operator
 
 from .body import BudgetChange, ClassChange, group_id, group_version, read
 
+LOWEST_BUDGET_MIB = 1024
+"""For a whole pool, from the table in PRD section 7."""
+
 _NOT_READY = {
     WorkerState.STARTING: (ErrorCode.LOADING, "The model is still loading."),
     WorkerState.LOADING: (ErrorCode.LOADING, "The model is still loading."),
@@ -44,6 +47,17 @@ async def _send(context: GatewayContext, command: Control) -> Reply:
 def _check(reply: Reply) -> None:
     if reply.error is not None:
         raise ApiError(reply.error, reply.message)
+
+
+def _check_lowest(budget_mib: Mapping[str, int]) -> None:
+    """The worker checks everything else. It may hold only a share, so it cannot check this."""
+    for pool, size in budget_mib.items():
+        if size < LOWEST_BUDGET_MIB:
+            raise ApiError(
+                ErrorCode.INVALID_REQUEST,
+                f"A budget must be at least {LOWEST_BUDGET_MIB:,} MiB.",
+                param=f"budget_mib.{pool}"[:64],
+            )
 
 
 def _call_id() -> str:
@@ -106,6 +120,7 @@ def register(app: FastAPI) -> None:
     @app.put("/api/settings")
     async def settings(request: Request, context: Context, _: Operator) -> JSONResponse:
         change = await read(request, BudgetChange)
+        _check_lowest(change.budget_mib)
         budgets = {pool: size * MIB for pool, size in change.budget_mib.items()}
         kind = ApplyBudget if change.mode == "apply" else PreviewBudget
         reply = await _send(

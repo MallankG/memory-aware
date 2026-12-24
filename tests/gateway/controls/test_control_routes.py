@@ -243,8 +243,9 @@ async def test_ops_01_budget_over_http() -> None:
     stale = await put("apply", 1, 5000)
     assert stale.status_code == 409 and code(stale) == "stale_version"
     assert stale.json()["details"]["generation"] == 2
-    wrong = await put("apply", 2, 100)
-    assert wrong.status_code == 400 and "from 1,024 to" in wrong.json()["error"]["message"]
+    for size, message in ((1023, "at least 1,024 MiB"), (18_433, "at most 18,432 MiB")):
+        wrong = await put("apply", 2, size)
+        assert wrong.status_code == 400 and message in wrong.json()["error"]["message"]
     await h.until_idle()
     assert h.text("a") == bytes(default_reply(RowSpec("a", (97,) * 7000, 40))).decode()
 
