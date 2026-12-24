@@ -117,7 +117,8 @@ function askCancel(target) {
 }
 
 byId("cancel-dialog").addEventListener("close", () => {
-  canceling = null;
+  // This event comes late. The dialog may be open again, for another request.
+  if (!byId("cancel-dialog").open) canceling = null;
 });
 byId("cancel-keep").addEventListener("click", () => byId("cancel-dialog").close());
 byId("cancel-confirm").addEventListener("click", () => {
