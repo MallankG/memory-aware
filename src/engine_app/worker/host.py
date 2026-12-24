@@ -30,6 +30,7 @@ from engine_app.contracts.errors import (
 )
 from engine_app.contracts.messages import (
     Cancel,
+    Control,
     Drain,
     Failed,
     FrameReader,
@@ -131,6 +132,7 @@ class Host:
         """Set while requests are accepted."""
         self._state = WorkerState.STARTING
         self._load_seen = self._draining = False
+        self._first_generation = 1
 
     # Engine thread
 
@@ -149,7 +151,12 @@ class Host:
             # Before loading, because a new source may need some seconds for its first signal.
             self._start("pressure", lambda: asyncio.run(self._forward_pressure(engine)))
             self._start("tokenizer", lambda: self._tokenize(backend))
-            engine.load(command.model)
+            engine.load(
+                command.model,
+                first_generation=command.first_generation,
+                first_group_id=command.first_group_id,
+                victim_order=command.victim_order,
+            )
             engine.run()
             code = EXIT_CLEAN if engine.state is WorkerState.DRAINING else EXIT_CRASHED
         except Exception as error:
@@ -226,6 +233,7 @@ class Host:
                 if self._load_seen:
                     raise ProtocolError("a model was already given")
                 self._load_seen = True
+                self._first_generation = message.first_generation
                 self._commands.put(message)
             case Submit():
                 self._accept(message)
@@ -236,13 +244,7 @@ class Host:
             case GetStatus():
                 self._report(message.call_id)
             case _:
-                self._writer.send(
-                    Reply(
-                        call_id=message.call_id,
-                        error=ErrorCode.INVALID_STATE,
-                        message="This version cannot change a running engine.",
-                    )
-                )
+                self._control(message)
 
     def _accept(self, submit: Submit) -> None:
         with self._lock:
@@ -275,6 +277,20 @@ class Host:
         self._writer.flush_and_stop()
         self._leave(EXIT_CLEAN)
 
+    def _control(self, command: Control) -> None:
+        with self._lock:
+            engine = self._engine
+        if engine is not None:
+            engine.control(command, self._writer.send)
+            return
+        self._writer.send(
+            Reply(
+                call_id=command.call_id,
+                error=ErrorCode.INVALID_STATE,
+                message="The model is not running.",
+            )
+        )
+
     def _report(self, call_id: str) -> None:
         with self._lock:
             engine = self._engine
@@ -287,7 +303,7 @@ class Host:
             state=self._state,
             state_reason="",
             model=None,
-            generation=1,
+            generation=self._first_generation,
             pressure=PressureLevel.UNKNOWN,
             pressure_source=self._platform.pressure_source,
         )

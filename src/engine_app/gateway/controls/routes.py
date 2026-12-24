@@ -91,6 +91,7 @@ def register(app: FastAPI) -> None:
             # The gateway knows it, so it has ended or its tokens are still being counted.
             raise ApiError(ErrorCode.INVALID_STATE, "The request is not waiting in the queue.")
         _check(reply)
+        context.registry.set_class(record.id, change.service_class)
         return {"id": record.id, "service_class": change.service_class.value}
 
     async def switch(

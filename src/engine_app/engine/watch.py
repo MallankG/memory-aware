@@ -11,6 +11,8 @@ from engine_app.contracts.policy import Policy, PressureInput, PressureState
 from engine_app.contracts.status import PoolStatus
 from engine_app.memory import memory_in_use
 
+from .wait import VictimWait
+
 READING_INTERVAL_S = 0.25
 SENSOR_STALE_S = 2.0
 
@@ -23,6 +25,7 @@ class MemoryWatch:
         policy: Policy,
         clock: Clock,
         budgets: Bytes,
+        victim_order: int = 0,
     ) -> None:
         self._backend = backend
         self._platform = platform
@@ -41,6 +44,8 @@ class MemoryWatch:
         self._allocation_failed = False
         self._trial_admitted = False
         self._relieved_at: float | None = None
+        self._victim_order = victim_order
+        self._wait: VictimWait | None = None
 
     @staticmethod
     def _with_budgets(found: Sequence[PoolCapacity], budgets: Bytes) -> tuple[Pool, ...]:
@@ -103,13 +108,17 @@ class MemoryWatch:
         overrun = self.state.level is PressureLevel.NORMAL and not self._within_budget()
         if now >= self._next_reading or self._urgent or overrun:
             self._read(now)
+        self._check_wait()
 
     @property
     def wait_s(self) -> float:
-        """Seconds until the next reading is due."""
+        """Seconds until the next reading is due, or the wait for a victim ends."""
         if self._urgent:
             return 0.0
-        return max(0.0, self._next_reading - self._clock.monotonic())
+        due = self._next_reading
+        if self._wait is not None and not self._wait.over:
+            due = min(due, self._wait.until)
+        return max(0.0, due - self._clock.monotonic())
 
     @property
     def reading_at(self) -> float:
@@ -128,12 +137,17 @@ class MemoryWatch:
             known = memory_in_use(self.usage)
             for pool in self._system:
                 self._overhead[pool.id] = max(0, process - known.get(pool.id, 0))
-        before = self.state.level
+        before, own_failure = self.state.level, self._allocation_failed
         self._update()
+        turned_critical = (
+            self.state.level is PressureLevel.CRITICAL and before is not PressureLevel.CRITICAL
+        )
         if self.state.level is not PressureLevel.NORMAL and self.has_reusable:
             self.release_unused()
-            if self.state.level is PressureLevel.CRITICAL and before is not PressureLevel.CRITICAL:
+            if turned_critical:
                 self.relieved()
+        if turned_critical and not own_failure:
+            self._begin_wait()
 
     def _update(self) -> None:
         native = self._native
@@ -164,6 +178,7 @@ class MemoryWatch:
 
     def allocation_failed(self) -> None:
         self._allocation_failed = self._urgent = True
+        self._drop_wait("its own allocation failed")
 
     def trial_admitted(self) -> None:
         """Take a reading before the next decision, once the trial has run its first step."""
@@ -175,12 +190,19 @@ class MemoryWatch:
         self._relieved_at = now
         self._next_reading = now + READING_INTERVAL_S
 
+    def victim_canceled(self) -> None:
+        """The wait is for the first victim only."""
+        self._drop_wait("a victim was canceled")
+        self.relieved()
+
     def may_cancel_victim(self) -> bool:
         """False until pressure has been measured again after the last relief.
 
         A native critical signal repeats at most once a second. Acting twice on one signal
         would cancel more requests than the event needed.
         """
+        if (wait := self._wait) is not None and not (wait.over and self._still_bad(wait)):
+            return False
         relieved = self._relieved_at
         if relieved is None or self._clock.monotonic() - relieved >= SENSOR_STALE_S:
             return True
@@ -190,6 +212,53 @@ class MemoryWatch:
             return True
         native = self._native
         return native is None or native.level is not PressureLevel.CRITICAL or native.at > relieved
+
+    # The wait before the first victim, see docs/adr/0026
+
+    def _begin_wait(self) -> None:
+        if self._victim_order and self._why_act_now() is None:
+            now = self._clock.monotonic()
+            self._wait = VictimWait(self._victim_order, now, self._reading.available)
+
+    def _check_wait(self) -> None:
+        if (wait := self._wait) is None:
+            return
+        now = self._clock.monotonic()
+        if self.state.level is not PressureLevel.CRITICAL:
+            self._drop_wait("pressure eased")
+        elif (why := self._why_act_now()) is not None:
+            wait.end(now, why, self._reading.available)
+        elif now >= wait.until:
+            wait.end(now, "time is up", self._reading.available)
+
+    def _drop_wait(self, why: str) -> None:
+        if self._wait is not None:
+            self._wait.end(self._clock.monotonic(), why, self._reading.available)
+            self._wait = None
+
+    def _why_act_now(self) -> str | None:
+        """Why this worker may not leave the first move to another one."""
+        if not self._within_budget():
+            return "it uses more than its share"
+        if not self._percent:
+            return "available memory is unknown"
+        if self._clock.monotonic() - self._reading.at > SENSOR_STALE_S:
+            return "the memory reading is too old"
+        if 2 * min(self._percent.values()) < self._marks.critical:
+            return "available memory is very low"
+        return None
+
+    def _still_bad(self, wait: VictimWait) -> bool:
+        """An earlier worker may have acted meanwhile, so only news from after the start counts."""
+        low = any(percent < self._marks.critical for percent in self._percent.values())
+        if low and self._reading.at > wait.began_at:
+            return True
+        native = self._native
+        return (
+            native is not None
+            and native.level is PressureLevel.CRITICAL
+            and native.at > wait.began_at
+        )
 
     # Views
 
@@ -242,7 +311,8 @@ class MemoryWatch:
             missing.append("pressure")
         return tuple(missing)
 
-    def pool_status(self, reserved: Bytes) -> tuple[PoolStatus, ...]:
+    def pool_status(self, reserved: Bytes, peak: Bytes) -> tuple[PoolStatus, ...]:
+        """`peak` is the projected peak. A pool without one, or without a reading, has none."""
         facts = self.facts(reserved)
         pools = (*self._pools, *((self._cells,) if self._cells else ()))
         return tuple(
@@ -255,6 +325,7 @@ class MemoryWatch:
                 in_use=facts[pool.id].in_use if self._is_measured(pool.id) else None,
                 reserved=reserved.get(pool.id, 0),
                 available=self._reading.available.get(pool.id),
+                projected_peak=peak.get(pool.id) if self._is_measured(pool.id) else None,
             )
             for pool in pools
         )

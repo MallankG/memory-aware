@@ -234,6 +234,18 @@ def _check_budget(engine: "Engine", new: Bytes, lower: set[PoolId], *, apply: bo
     return result
 
 
+def projected_peak(engine: "Engine", reserved: Bytes) -> Bytes:
+    """How high use can still go with the work that runs now, for the status.
+
+    Empty if no measurement covers that work. Unknown must not look like zero.
+    """
+    try:
+        temporary = _largest_step(engine)
+    except UncalibratedShape:
+        return {}
+    return _peak(engine, engine._watch.facts(reserved), reserved, temporary)
+
+
 def _peak(engine: "Engine", facts: Facts, reserved: Bytes, temporary: Bytes) -> Bytes:
     return engine._memory.projected_peak(facts, reserved, temporary)
 

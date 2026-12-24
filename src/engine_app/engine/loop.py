@@ -228,15 +228,31 @@ class Engine:
     def closed(self) -> bool:
         return self._closed
 
-    def load(self, model: ModelRef) -> ModelInfo:
-        """Load the model. The calling thread owns the device from here on."""
+    def load(
+        self,
+        model: ModelRef,
+        *,
+        first_generation: int = 1,
+        first_group_id: GroupId = 1,
+        victim_order: int = 0,
+    ) -> ModelInfo:
+        """Load the model. The calling thread owns the device from here on.
+
+        The options have the names and meaning of the fields of the `Load` message.
+        """
         if self._owner is not None:
             raise RuntimeError("the engine already loaded a model")
+        self._generation, self._next_group_id = first_generation, first_group_id
         self._owner = threading.get_ident()
         self._set_state(WorkerState.LOADING)
         try:
             self._watch = MemoryWatch(
-                self._backend, self._platform, self._policy, self._clock, self._budgets
+                self._backend,
+                self._platform,
+                self._policy,
+                self._clock,
+                self._budgets,
+                victim_order,
             )
             info = self._backend.load(model, self._budgets)
             self._limits = _within(self._limits, self._backend.capabilities())
@@ -301,6 +317,7 @@ class Engine:
     def report(self) -> StatusReport:
         loaded = self._model is not None
         reserved = self._ledger.reserved() if loaded else {}
+        peak = controls.projected_peak(self, reserved) if loaded else {}
         return StatusReport(
             state=self._state,
             state_reason=self._state_reason,
@@ -309,7 +326,7 @@ class Engine:
             pressure=self._watch.state.level if loaded else PressureLevel.UNKNOWN,
             pressure_source=self._platform.pressure_source,
             missing_sensors=self._watch.missing_sensors() if loaded else (),
-            pools=self._watch.pool_status(reserved) if loaded else (),
+            pools=self._watch.pool_status(reserved, peak) if loaded else (),
             groups=tuple(self._group_status(group) for group in self._groups.values()),
             requests=tuple(self._request_status(r) for r in self._requests.values()),
         )
@@ -444,7 +461,7 @@ class Engine:
             self._cancel(plan.victims, ReasonCode.CANCELED_PRESSURE)
             self._watch.measure()
             self._watch.release_unused()
-            self._watch.relieved()
+            self._watch.victim_canceled()
             return True
 
         reasons = {decision.request_id: decision.reason for decision in plan.decisions}
