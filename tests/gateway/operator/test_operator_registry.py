@@ -1,4 +1,5 @@
 import re
+from dataclasses import replace
 
 import pytest
 
@@ -219,3 +220,15 @@ def test_ui_01_decisions_are_changes_of_reason_newest_first_and_bounded(clock: F
 def test_the_class_comes_from_the_principal(registry: Registry) -> None:
     lowered = Principal("editor", ServiceClass.BACKGROUND)
     assert play(registry, who=lowered).service_class is ServiceClass.BACKGROUND
+
+
+def test_a_new_class_is_kept_until_the_request_ends(registry: Registry) -> None:
+    waiting = play(registry, queued(), public_id="mine")
+    changed = registry.set_class(waiting.id, ServiceClass.BACKGROUND)
+    assert changed == replace(waiting, service_class=ServiceClass.BACKGROUND)
+    assert registry.find(EDITOR, "mine") == changed
+    ended = registry.record(waiting.id, CANCELED)
+    assert ended.service_class is ServiceClass.BACKGROUND
+    assert registry.set_class(waiting.id, ServiceClass.NORMAL) == ended
+    with expect(ErrorCode.REQUEST_NOT_FOUND):
+        registry.set_class("ghost", ServiceClass.NORMAL)
