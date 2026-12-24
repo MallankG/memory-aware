@@ -33,7 +33,7 @@ from e2e.processes import Child
 
 from engine_app.platforms.common.directories import standard_paths
 
-WORKER_NAMES = ("engine_app.worker", "fake_engine.py worker")
+WORKER_NAMES = ("engine_app.worker", "fake_engine.py worker", "real_engine.py worker")
 """One of these is in the command line of the worker process, and not in that of the gateway."""
 
 
@@ -92,6 +92,9 @@ LONG_TASK = "Count from 1 to 3000 in digits, with a space between the numbers. D
 class Installation:
     """What stays between runs of the service: folders, keys and measurements."""
 
+    script: Path | None = None if REAL_MODEL else Path(fake_engine.__file__)
+    """Stands in for the `engine` command. None for the installed one."""
+
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         """Logs and settings files of this test run."""
@@ -99,12 +102,7 @@ class Installation:
         """Stands for the folders of the user."""
         self.home.mkdir(parents=True, exist_ok=True)
         if REAL_MODEL:
-            assert sys.platform != "win32", "real models need macOS or Linux for now"
-            models = standard_paths().models
-            link = self.home / models.relative_to(Path.home())
-            link.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            if not link.is_symlink():
-                link.symlink_to(models, target_is_directory=True)
+            self.share_models(standard_paths().models)
         self._commands = 0
         self._names: list[str] = []
         self.keys: list[str] = []
@@ -112,6 +110,13 @@ class Installation:
         self.extra: dict[str, str] = {}
         """Variables for every command."""
         self.set_pressure("normal")
+
+    def share_models(self, models: Path) -> None:
+        assert sys.platform != "win32", "on Windows, real models run in tests/e2e/platforms"
+        link = self.home / models.relative_to(Path.home())
+        link.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not link.is_symlink():
+            link.symlink_to(models, target_is_directory=True)
 
     def environment(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
         """No proxy answers, so a download through one fails."""
@@ -124,10 +129,10 @@ class Installation:
         if REAL_MODEL is None:
             env[fake_engine.ROOT] = str(self.home)
         elif sys.platform == "darwin":
-            env["ENGINE_PRESSURE_HELPER"] = str(self._helper())
+            env["ENGINE_PRESSURE_HELPER"] = str(self.helper())
         return {**env, **self.extra, **(extra or {})}
 
-    def _helper(self) -> Path:
+    def helper(self) -> Path:
         """Stands in for the macOS helper, so that pressure can be simulated without sudo."""
         file = self.folder / "pressure-helper"
         if not file.exists():
@@ -156,8 +161,8 @@ class Installation:
     def spawn(self, *arguments: str, extra: Mapping[str, str] | None = None) -> Child:
         """Start the installed `engine` command, as a user would."""
         program: list[str | Path]
-        if REAL_MODEL is None:
-            program = [sys.executable, Path(fake_engine.__file__).resolve()]
+        if self.script is not None:
+            program = [sys.executable, self.script.resolve()]
         else:
             command = shutil.which("engine", path=str(Path(sys.executable).parent))
             assert command is not None, "the engine command is not installed. Run: uv sync"
