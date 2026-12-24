@@ -91,6 +91,13 @@ class RequestRegistry(Protocol):
         """Apply an event. The first final event wins and later ones change nothing."""
         ...
 
+    def set_class(self, request_id: RequestId, service_class: ServiceClass) -> RequestRecord:
+        """Note a new class, only after the engine has accepted it.
+
+        An ended request keeps the class it ended with.
+        """
+        ...
+
     def find(self, principal: Principal, any_id: str) -> RequestRecord:
         """Clients look up their public ID, operators the internal ID.
 
