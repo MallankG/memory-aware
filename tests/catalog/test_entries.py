@@ -106,7 +106,7 @@ def test_mod_01_catalog_mistakes_are_refused() -> None:
         {"entry": "not-there"},
     ):
         with pytest.raises(ValueError):
-            dataclasses.replace(good, **change)  # type: ignore[arg-type]
+            dataclasses.replace(good, **change)
     for size, digest in ((0, "0" * 64), (1, "0" * 63), (1, "")):
         with pytest.raises(ValueError):
             CatalogFile("a", size, digest)
