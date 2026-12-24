@@ -13,7 +13,7 @@ from .part import PartResult, write_atomically
 
 NAME = "final-report"
 WORDS = {"passed": "passed", "failed": "**failed**", "not_tested": "not tested"}
-LONGEST = 300
+LONGEST = 500
 
 
 @dataclass(frozen=True, slots=True)

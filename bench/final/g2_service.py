@@ -1,8 +1,16 @@
-"""Gate G2: the whole service with the real model, and the checks of its parts on this Mac."""
+"""Gate G2: the whole service with the real model, and the checks of its parts on this Mac.
 
+Two real clients belong to the gate, and only the owner can try them. Finished tests are kept, so
+a new record is judged at the next start without repeating them.
+"""
+
+from collections.abc import Callable
 from pathlib import Path
 
-from .part import PartResult
+from engine_app.contracts.codec import from_json, to_json
+
+from .clients import KINDS, Client, WrongRecord, read_clients, write_template
+from .part import PartResult, write_atomically
 from .real import MODEL, SERVICE_TESTS
 from .tests import TestRun, run_tests
 
@@ -23,8 +31,9 @@ NEEDED = (
     "test_g2_offline",
 )
 """Gate G2 names these. A skipped one is no pass."""
+SERVICE_S = 6 * 3600.0
+GUIDE = "docs/guide/final-test.md"
 GAPS = (
-    "An editor extension and a chat app as clients. The owner has not chosen them.",
     "Offline use with the network switched off. The test blocks downloads through a proxy and "
     "sees that the service has no connection to another machine.",
 )
@@ -32,35 +41,89 @@ GAPS = (
 
 def run(out: Path, *, quick: bool) -> PartResult:
     folder = out / NAME
-    print(f"  the service with {MODEL}. Measuring its memory comes first", flush=True)
-    timeout_s = 6 * 3600.0
-    service = run_tests(folder / "service", QUICK if quick else SERVICE, SERVICE_TESTS, timeout_s)
     if quick:
-        found = service.problem or "It worked."
+        tests = run_tests(folder / "service", QUICK, SERVICE_TESTS, SERVICE_S)
+        found = tests.problem or "It worked."
         reason = f"Quick run: one step of the demonstration. {found}"
-        return PartResult(NAME, "not_tested", reason, service.measurements())
-    print("  the checks of the service parts", flush=True)
-    return judge(service, run_tests(folder / "parts", PARTS))
+        return PartResult(NAME, "not_tested", reason, tests.measurements())
+    write_template(out)
+
+    def run_service() -> TestRun:
+        print(f"  the service with {MODEL}. Measuring its memory comes first", flush=True)
+        return run_tests(folder / "service", SERVICE, SERVICE_TESTS, SERVICE_S)
+
+    def run_parts() -> TestRun:
+        print("  the checks of the service parts", flush=True)
+        return run_tests(folder / "parts", PARTS)
+
+    service = keep(folder / "service.json", run_service, lambda tests: not not_run(tests))
+    parts = keep(folder / "parts.json", run_parts)
+    try:
+        return judge(service, parts, read_clients(out))
+    except WrongRecord as problem:
+        return judge(service, parts, {}, str(problem))
 
 
-def judge(service: TestRun, parts: TestRun) -> PartResult:
+def keep(
+    file: Path, run: Callable[[], TestRun], usable: Callable[[TestRun], bool] = lambda tests: True
+) -> TestRun:
+    """The saved tests, or new ones. An interrupted run is never saved, and a failed one stays
+    failed. The runner moves the folder away for other code, another machine or --again."""
+    try:
+        saved = from_json(TestRun, file.read_bytes())
+        if saved.problem or usable(saved):
+            print(f"  {file.stem}: finished tests are used again", flush=True)
+            return saved
+    except (OSError, ValueError):
+        pass
+    tests = run()
+    write_atomically(file, to_json(tests).decode())
+    return tests
+
+
+def not_run(service: TestRun) -> list[str]:
     passed = {r.name for r in service.named("passed")} - {r.name for r in service.named("failed")}
-    missing = [need for need in NEEDED if not any(name.startswith(need) for name in passed)]
+    return [need for need in NEEDED if not any(name.startswith(need) for name in passed)]
+
+
+def judge(
+    service: TestRun, parts: TestRun, clients: dict[str, Client], wrong_record: str = ""
+) -> PartResult:
     measured, checks = service.measurements(), parts.measurements()
     # The simulated service already runs those that need the simulated model.
     skipped = [*_list(measured.pop("not_tested")), *_list(checks.pop("not_tested"))]
     checks.pop("printed")
-    measurements = {"service": measured, "parts": checks, "not_tested": [*GAPS, *skipped]}
+    measurements = {
+        "clients": {
+            label: str(clients[kind]) if kind in clients else "not recorded"
+            for kind, label in KINDS.items()
+        },
+        "service": measured,
+        "parts": checks,
+        "not_tested": [*GAPS, *skipped],
+    }
     problems = [p for p in (service.problem, parts.problem) if p]
+    problems += [
+        f"The {KINDS[kind]} did not work: {client.name} {client.version}."
+        for kind, client in clients.items()
+        if not client.worked
+    ]
     if problems:
         return PartResult(NAME, "failed", " ".join(problems), measurements)
-    if missing:
+    if missing := not_run(service):
         reason = f"These tests did not run: {', '.join(missing)}."
         return PartResult(NAME, "not_tested", reason, measurements)
-    reason = (
-        "The demonstration and all checks passed on this machine, with the OpenAI Python client "
-        "and curl as clients."
-    )
+    open_kinds = [label for kind, label in KINDS.items() if kind not in clients]
+    if open_kinds:
+        reason = wrong_record or (
+            "Two real clients still have to be tried."
+            if len(open_kinds) == len(KINDS)
+            else f"The {open_kinds[0]} still has to be tried."
+        )
+        reason = f"All automatic checks passed. {reason} See {GUIDE}."
+        return PartResult(NAME, "not_tested", reason, measurements)
+    names = " and ".join(f"{c.name} {c.version}" for c in clients.values())
+    reason = f"All automatic checks passed on this machine. The owner recorded that {names} work."
     return PartResult(NAME, "passed", reason, measurements)
 
 

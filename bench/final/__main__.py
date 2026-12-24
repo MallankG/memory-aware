@@ -41,6 +41,8 @@ COVERS = {
     "g4_load": "Gate G4: load, and the 24-hour run",
 }
 """In this order. Speed comes early, and the 24-hour run at the end."""
+ALWAYS_ASKED = {"g2_service"}
+"""Its result follows the owner's record of clients. It keeps its own finished tests."""
 
 
 def part_names() -> list[str]:
@@ -128,7 +130,7 @@ def run_all(
         print(f"[{number}/{len(parts)}] {name}", flush=True)
         saved = None if name in again else load(out, name, key)
         # A part that could not be tested may work now.
-        if saved is None or saved.status == "not_tested":
+        if saved is None or saved.status == "not_tested" or name in ALWAYS_ASKED:
             claim(out, name, key, name in again)
             saved = run_part(name, out, quick)
             save(saved, out, key)

@@ -2,7 +2,7 @@
 
 A local service that shares one language model between several programs. It works out how much memory each request needs before it starts it, keeps room for short questions, and tells every client why it is waiting.
 
-**Status: in development.** The service for macOS on Apple silicon works from end to end with a simulated model. It has not yet run with a real model on a Mac. Linux, Windows, llama.cpp and installers are in progress. See [tested hardware and known limits](docs/guide/limits.md).
+**Status: in development.** The service works from end to end with a simulated model. It uses MLX on a Mac, and llama.cpp on Linux and Windows. It has not yet run as a whole with a real model or on any GPU. See [tested hardware and known limits](docs/guide/limits.md).
 
 **No speed claim.** The test that compares this engine with a simple queue and with MLX-LM (gate G1) has not passed. It has not been run yet.
 
@@ -16,6 +16,7 @@ A developer starts a long code review, then asks the editor a short question. Th
 | Memory runs out in the middle of a reply | The full memory of a request, reply included, is reserved before it starts. A request that can never fit is refused at once |
 | Nobody knows why nothing happens | Every wait has a reason, in the API and on the status page |
 | Other programs need memory | The service slows down under memory pressure, says so, and recovers |
+| Plans change while work is running | An operator can change the memory budget, pause a group or change the class of a request. A change that is not safe is refused, and running work stays as it is |
 
 Other local servers already group requests and limit memory. Whether this one serves short questions better is what gate G1 has to show.
 
@@ -35,7 +36,7 @@ Then open `http://127.0.0.1:9000` or connect a program. The guide explains each 
 
 | Guide | About |
 | --- | --- |
-| [Setup](docs/guide/setup.md) | macOS step by step, and what works on Linux and Windows today |
+| [Setup](docs/guide/setup.md) | macOS step by step, and what is different on Linux and Windows |
 | [Clients](docs/guide/clients.md) | OpenAI Python client, curl, waiting, canceling, errors |
 | [Hardware and limits](docs/guide/limits.md) | What was tested where, and what does not work |
 | [Final test](docs/guide/final-test.md) | One command for all heavy tests |

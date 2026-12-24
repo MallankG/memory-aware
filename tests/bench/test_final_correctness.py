@@ -69,3 +69,4 @@ def test_only_near_ties_are_explained(
     result = correctness.run(tmp_path, quick=quick)
     assert result.status == status and result.reason
     assert result.measurements["differences"]
+    assert ("almost the same score" in result.reason) == bool(problem)
