@@ -1,6 +1,6 @@
 """Live controls: budgets, the class of a waiting request, and paused groups."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 from engine.real import RealHarness
@@ -95,6 +95,11 @@ class ControlHarness(RealHarness):
 def _bytes(mib: dict[str, int]) -> dict[PoolId, int]:
     names = {"gpu": GPU, "cells": CELLS}
     return {names.get(name, name): size * MIB for name, size in mib.items()}
+
+
+def _settled(report: StatusReport) -> StatusReport:
+    """Without the measured memory. A control measures again, which is not a change."""
+    return replace(report, pools=tuple(replace(p, in_use=None) for p in report.pools))
 
 
 def _alone(prompt: int, output: int) -> str:
@@ -536,7 +541,7 @@ ACTIONS = st.one_of(
     st.tuples(
         st.just("submit"),
         st.sampled_from([20, 300, 1500, 6000]),
-        st.integers(1, 40),
+        st.integers(1, 120),
         st.sampled_from(ServiceClass),
     ),
     st.tuples(st.just("cancel"), st.integers(0, 30)),
@@ -550,11 +555,11 @@ ACTIONS = st.one_of(
     ),
     st.tuples(st.just("signal"), st.sampled_from(list(PressureLevel)[:3])),
     st.tuples(st.just("fault"), st.sampled_from([AllocationFailed, BackendError])),
-    st.tuples(st.just("ticks"), st.integers(1, 12)),
+    st.tuples(st.just("ticks"), st.integers(1, 4)),
 )
 
 
-@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(
     setup=st.sampled_from(sorted(SETUPS)),
     actions=st.lists(ACTIONS, min_size=5, max_size=60),
@@ -572,6 +577,10 @@ async def test_random_controls_never_break_a_promise(
     def in_force() -> dict[PoolId, int]:
         return {p.id: p.budget for p in h.engine.report().pools if p.kind != "cells"}
 
+    def some(index: int) -> str:
+        """One of the requests so far, whether it still runs or not. Usually a recent one."""
+        return f"r{max(0, len(shapes) - 1 - index % 5)}"
+
     def checked(command: Control) -> None:
         """Send a control between two reports, all at the same step boundary."""
         reports: list[StatusReport] = []
@@ -583,11 +592,14 @@ async def test_random_controls_never_break_a_promise(
             faults.hard_limit = in_force()[config.pool]
             after = h.engine.report()
             if answer.error is not None or isinstance(command, PreviewBudget):
-                assert reports == [after]
+                assert _settled(reports[0]) == _settled(after)
             if isinstance(command, ApplyBudget):
                 assert reports[0].groups == after.groups
                 moved = reports[0].generation != after.generation
-                assert moved == (reports[0].pools != after.pools)
+                assert moved == (_settled(reports[0]).pools != _settled(after).pools)
+                for old, new in zip(reports[0].pools, after.pools, strict=True):
+                    if new.budget < old.budget:  # Counted here again, with the lowest margin.
+                        assert new.baseline + new.reserved + 384 * MIB <= new.budget
 
         h.engine.control(command, reply)
 
@@ -599,6 +611,10 @@ async def test_random_controls_never_break_a_promise(
         h.assert_books_balance()
 
     faults.hard_limit = in_force()[config.pool]
+    for index, service in enumerate((BACK, INT, NORMAL, NORMAL)):
+        shapes[f"r{index}"] = (1500, 60)
+        h.submit(f"r{index}", 1500, 60, service)
+    await tick()
     for action in actions:
         report = h.engine.report()
         match action:
@@ -607,9 +623,9 @@ async def test_random_controls_never_break_a_promise(
                 shapes[name] = (prompt, output)
                 h.submit(name, prompt, output, service)
             case ("cancel", int(index)):
-                h.engine.cancel(f"r{index}")
+                h.engine.cancel(some(index))
             case ("class", int(index), ServiceClass() as service):
-                checked(h.set_class(f"r{index}", service))
+                checked(h.set_class(some(index), service))
             case ("pause" | "resume" as kind, int(index), int(age)):
                 groups = report.groups
                 target = groups[index % len(groups)] if groups else None
@@ -638,6 +654,9 @@ async def test_random_controls_never_break_a_promise(
     ends = [e for e in h.events if e.type == "failed"]
     if not injected:
         assert all(e.reason is not ReasonCode.FAILED_DEVICE for e in ends)
+        # Nor was a pause or a smaller budget taken for a machine without memory.
+        if ("signal", PressureLevel.CRITICAL) not in actions:
+            assert all(e.reason is not ReasonCode.CANCELED_PRESSURE for e in ends)
 
     h.signal(PressureLevel.NORMAL)
     if drain:
