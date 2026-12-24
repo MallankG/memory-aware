@@ -120,5 +120,5 @@ if __name__ in ("__main__", "__mp_main__"):
     replace_machine()
 if __name__ == "__main__":
     if sys.argv[1:] == ["worker"]:
-        os._exit(serve(SharedPlatform, {BACKEND.name: BACKEND}))
+        os._exit(serve(lambda: SharedPlatform, {BACKEND.name: BACKEND}))
     main()

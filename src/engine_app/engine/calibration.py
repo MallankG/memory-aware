@@ -8,9 +8,13 @@ read together while the long row reaches its last block. Then all write until th
 another block, one row is canceled and the long row ends, because all of these copy the cache.
 The dense layout pads every row to the longest, so short neighbours cost as much cache as long
 ones and take less time.
+
+With the cells layout the cache is reserved when the model loads. Rows then only need free cells,
+and temporary memory is measured in the pool of the device. The long row ends exactly at its
+size, because one more position could already be too many for the supply.
 """
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from itertools import cycle, islice
@@ -18,11 +22,13 @@ from itertools import cycle, islice
 from engine_app.contracts.backend import BackendMemory, ModelBackend, ModelInfo, RowSpec
 from engine_app.contracts.errors import AllocationFailed
 from engine_app.contracts.memory import (
+    UNIFIED,
     Bytes,
     GroupShape,
     Operation,
     OperationKind,
     PoolFacts,
+    PoolId,
     RowShape,
     UncalibratedShape,
 )
@@ -43,6 +49,8 @@ REMOVE_AFTER = 20
 """Reply tokens of the long row when a short one is canceled."""
 SHARED_STEPS = 2
 """Full chunks that all rows read together."""
+CELL_GRAIN = 256
+"""Step between measured sizes for the cells layout, which has no blocks."""
 KINDS: tuple[OperationKind, ...] = ("join", "prefill", "finish_prefill", "decode")
 
 type Progress = Callable[[str], None]
@@ -55,6 +63,50 @@ class Size:
     positions: int
     most_rows: int
     fewest_rows: int = 1
+
+
+def home_pool(backend: ModelBackend) -> PoolId:
+    """The pool that holds the weights and all temporary memory."""
+    devices = backend.device_pools()
+    return devices[0].id if devices else UNIFIED
+
+
+def layout_model(info: ModelInfo, table: CalibrationTable, home: PoolId) -> LayoutMemoryModel:
+    """A dense cache lives in the home pool itself. Cells are a pool of their own."""
+    return LayoutMemoryModel(info.geometry, table, home if _is_cells(info) else None)
+
+
+def grain(info: ModelInfo) -> int:
+    """Sizes are measured in multiples of this."""
+    return CELL_GRAIN if _is_cells(info) else info.geometry.block_tokens
+
+
+def _is_cells(info: ModelInfo) -> bool:
+    return info.geometry.layout == "cells"
+
+
+@dataclass(frozen=True, slots=True)
+class _Idle:
+    """The loaded model without requests."""
+
+    info: ModelInfo
+    home: PoolId
+    facts: Mapping[PoolId, PoolFacts]
+    chunk_tokens: int
+
+    def fits(self, rows: int, positions: int, temporary: int) -> bool:
+        """True if the group that would be measured fits the budget."""
+        model = layout_model(self.info, CalibrationTable("prices of cache only"), self.home)
+        shape = [RowShape(positions - 1, 1)] * rows
+        if _is_cells(self.info):
+            shape[1:] = [
+                RowShape(length, _reply_beside(length, self.info.context_tokens))
+                for _, length in _joins(rows, max(1, positions - REPLY), self.chunk_tokens)[1:]
+            ]
+        reserved = model.reserved(GroupShape(tuple(shape)))
+        transient = {self.home: max(TRANSIENT_FLOOR, temporary)}
+        peak = model.projected_peak(self.facts, reserved, transient)
+        return all(peak[pool] <= fact.budget for pool, fact in self.facts.items())
 
 
 def calibrate(
@@ -73,7 +125,7 @@ def calibrate(
     Sizes that cannot fit the budget are left out, because no plan can use them. `save` gets the
     table after every group, and `stop` is asked before every group.
     """
-    fact = _idle_facts(backend, info, budgets)
+    idle = _idle(backend, info, budgets, chunk_tokens)
     prompt = backend.tokenizer().render([ChatMessage("user", "calibrate the memory model")])
 
     def fits(rows: int, positions: int) -> bool:
@@ -81,7 +133,7 @@ def calibrate(
         smaller = [
             p.peak * 6 // 5 for p in table.points if p.rows <= rows and p.positions <= positions
         ]
-        return _fits(info, fact, rows, positions, max(smaller, default=0))
+        return idle.fits(rows, positions, max(smaller, default=0))
 
     for size in wanted:
         last = size.fewest_rows - 1
@@ -98,7 +150,7 @@ def calibrate(
             if stop():
                 return table
             progress(f"measuring memory: {rows} rows, {size.positions:,} positions")
-            for point in _measure(backend, info, prompt, rows, size.positions, chunk_tokens):
+            for point in _measure(backend, idle, prompt, rows, size.positions):
                 table = table.record(point)
             save(table)
     return table
@@ -124,7 +176,7 @@ def service_sizes(limits: Limits, info: ModelInfo, rows_per_group: int) -> list[
     A request is priced as the next larger size, so it is never priced as more than twice its
     length. The policy prices the reserve before most admissions, so that size is exact.
     """
-    block, context = info.geometry.block_tokens, info.context_tokens
+    block, context = grain(info), info.context_tokens
     positions = {context}
     length = 2 * block
     while length < context:
@@ -161,11 +213,11 @@ def calibrate_service(
 
     rows_per_group = backend.capabilities().max_rows_per_group
     table = run(service_sizes(limits, info, rows_per_group), table)
-    fact = _idle_facts(backend, info, budgets)
+    idle = _idle(backend, info, budgets, limits.chunk_tokens)
     edges = []
     for rows in _doubling(min(limits.max_active, rows_per_group)):
-        possible = _longest(info, partial(_should_fit, info, fact, table, rows))
-        served = _longest(info, partial(_is_served, info, fact, table, limits, rows))
+        possible = _longest(info, partial(_should_fit, idle, table, rows))
+        served = _longest(info, partial(_is_served, idle, table, rows))
         # The baseline moves a little between runs. Do not measure again for a small gain.
         if possible - served > served // 16:
             edges.append(Size(possible, rows, fewest_rows=rows))
@@ -190,55 +242,42 @@ def longest_row(table: CalibrationTable, chunk_tokens: int, rows: int = 1) -> in
 
 def _longest(info: ModelInfo, fits: Callable[[int], bool]) -> int:
     """The longest row that fits, in whole blocks or the full context. 0 for none."""
-    block, context = info.geometry.block_tokens, info.context_tokens
+    block, context = grain(info), info.context_tokens
     lengths = [context, *range(context // block * block, 0, -block)]
     return next((positions for positions in lengths if fits(positions)), 0)
 
 
-def _should_fit(
-    info: ModelInfo, fact: PoolFacts, table: CalibrationTable, rows: int, positions: int
-) -> bool:
+def _should_fit(idle: _Idle, table: CalibrationTable, rows: int, positions: int) -> bool:
     """A guess: temporary memory grows with the size of the group, from the largest measured."""
     smaller = [p for p in table.points if 0 < p.rows <= rows and 0 < p.positions <= positions]
     area = max((p.rows * p.positions for p in smaller), default=0)
     peak = max((p.peak for p in smaller if p.rows * p.positions == area), default=0)
     temporary = peak * rows * positions * 6 // (area * 5) if area else 0
-    return _fits(info, fact, rows, positions, temporary)
+    return idle.fits(rows, positions, temporary)
 
 
-def _is_served(
-    info: ModelInfo,
-    fact: PoolFacts,
-    table: CalibrationTable,
-    limits: Limits,
-    rows: int,
-    positions: int,
-) -> bool:
+def _is_served(idle: _Idle, table: CalibrationTable, rows: int, positions: int) -> bool:
     """True if the table has a price for this group and the budget covers it."""
     shape = GroupShape((RowShape(positions - 1, 1),) * rows)
     try:
         temporary = max(
-            table.transient(Operation(kind, shape, shape, limits.chunk_tokens)) for kind in KINDS
+            table.transient(Operation(kind, shape, shape, idle.chunk_tokens)) for kind in KINDS
         )
     except UncalibratedShape:
         return False
-    return _fits(info, fact, rows, positions, temporary)
+    return idle.fits(rows, positions, temporary)
 
 
-def _idle_facts(backend: ModelBackend, info: ModelInfo, budgets: Bytes) -> PoolFacts:
+def _idle(backend: ModelBackend, info: ModelInfo, budgets: Bytes, chunk_tokens: int) -> _Idle:
     backend.synchronize()
     backend.release_unused()
-    pool = info.geometry.pool
-    baseline = memory_in_use(backend.measure()).get(pool, 0)
-    return PoolFacts(budgets[pool], baseline, baseline)
-
-
-def _fits(info: ModelInfo, fact: PoolFacts, rows: int, positions: int, temporary: int) -> bool:
-    pool = info.geometry.pool
-    model = LayoutMemoryModel(info.geometry, CalibrationTable("prices of cache only"))
-    reserved = model.reserved(GroupShape((RowShape(positions - 1, 1),) * rows))
-    peak = model.projected_peak({pool: fact}, reserved, {pool: max(TRANSIENT_FLOOR, temporary)})
-    return peak[pool] <= fact.budget
+    home = home_pool(backend)
+    baseline = memory_in_use(backend.measure()).get(home, 0)
+    facts = {home: PoolFacts(budgets[home], baseline, baseline)}
+    if info.cells_pool is not None:
+        # The cells are part of the baseline already. Here they are only a supply.
+        facts[info.cells_pool.id] = PoolFacts(info.cells_pool.budget, 0, 0)
+    return _Idle(info, home, facts, chunk_tokens)
 
 
 def _doubling(limit: int, start: int = 1) -> Iterator[int]:
@@ -255,27 +294,23 @@ def _is_known(table: CalibrationTable, rows: int, chunk: int, positions: int) ->
 
 
 def _measure(
-    backend: ModelBackend,
-    info: ModelInfo,
-    text: Sequence[int],
-    rows: int,
-    positions: int,
-    chunk: int,
+    backend: ModelBackend, idle: _Idle, text: Sequence[int], rows: int, positions: int
 ) -> list[CalibrationPoint]:
     """Run one group of this size. Nothing is returned if memory ran out."""
     peaks: dict[OperationKind, int] = {}
+    info, chunk = idle.info, idle.chunk_tokens
     block, context = info.geometry.block_tokens, info.context_tokens
     # Entering the block after the last one needs a little more than this size ever will. Where
-    # the context ends first, a second pass enters the last block instead.
-    prompts = [positions - LEAD]
-    if positions - LEAD + REPLY > context:
+    # the context ends first, a second pass enters the last block instead. Cells have no blocks.
+    prompts = [positions - (REPLY if _is_cells(info) else LEAD)]
+    if prompts[0] + REPLY > context:
         prompts.append(positions - block - LEAD)
     for prompt in prompts:
         if prompt < 1:
             continue
         backend.create_group(0)
         try:
-            _run(backend, info.geometry.pool, text, rows, prompt, context, chunk, peaks)
+            _run(backend, idle.home, text, rows, prompt, context, chunk, peaks)
         except AllocationFailed:
             return []
         finally:
@@ -324,7 +359,7 @@ def _run(
             number = len(left)
             id, length = f"row-{number}", joins[number][1]
             # The others write longer, so the long row leaves a group behind.
-            limit = reply if number == 0 else min(2 * REPLY, context - length)
+            limit = reply if number == 0 else _reply_beside(length, context)
             backend.add_row(0, RowSpec(id, tuple(islice(cycle(text), length)), limit))
             left[id], joined = length, True
         reading = any(left.values())
@@ -356,6 +391,11 @@ def _run(
             joins[rows - 1] = (step, min(prompt, chunk))
             del left[id]  # It joins again in the next step.
             written += 1
+
+
+def _reply_beside(length: int, context: int) -> int:
+    """Reply limit of a row beside the long one."""
+    return min(2 * REPLY, context - length)
 
 
 def _joins(rows: int, prompt: int, chunk: int) -> list[tuple[int, int]]:
