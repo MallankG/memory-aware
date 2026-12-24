@@ -55,6 +55,25 @@ REPORT = StatusReport(
 )
 
 
+class Clock(FakeClock):
+    """Knows whether anybody sleeps. Some of a route runs in threads, which take real time."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sleepers = 0
+        self.in_use = asyncio.Event()
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleepers += 1
+        self.in_use.set()
+        try:
+            await super().sleep(seconds)
+        finally:
+            self.sleepers -= 1
+            if not self.sleepers:
+                self.in_use.clear()
+
+
 class Worker(FakeWorkerClient):
     """The fake worker, with switches for a slow or broken one."""
 
@@ -64,6 +83,7 @@ class Worker(FakeWorkerClient):
         self.shown_state: WorkerState | None = None
         self.answers = asyncio.Event()
         self.answers.set()
+        self.cancel_seen = asyncio.Event()
         self.error: Exception | None = None
         self.status_calls = 0
         self.canceled: list[tuple[str, ReasonCode]] = []
@@ -84,13 +104,14 @@ class Worker(FakeWorkerClient):
 
     async def cancel(self, request_id: str, reason: ReasonCode) -> None:
         self.canceled.append((request_id, reason))
+        self.cancel_seen.set()
         await self._answer()
         await super().cancel(request_id, reason)
 
 
 @dataclass
 class Service:
-    clock: FakeClock
+    clock: Clock
     worker: Worker
     registry: Registry
     http: httpx.AsyncClient
@@ -112,11 +133,16 @@ class Service:
         return body
 
     async def timed[T](self, call: Coroutine[Any, Any, T]) -> tuple[T, float]:
-        """Run a call while time passes. Returns the seconds it took on the fake clock."""
+        """Run a call, moving time only while it sleeps. Returns the seconds it took."""
         start, task = self.clock.monotonic(), asyncio.create_task(call)
         while not task.done():
             assert self.clock.monotonic() - start < 60, "the call hangs"
-            await self.clock.advance(0.05)
+            asleep = asyncio.create_task(self.clock.in_use.wait())
+            await asyncio.wait({task, asleep}, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+            assert task.done() or asleep.done(), "the call waits for something else"
+            asleep.cancel()
+            if not task.done():
+                await self.clock.advance(0.05)
         return task.result(), self.clock.monotonic() - start
 
     def open(self, public_id: str | None, key: str = "editor-key") -> RequestRecord:
@@ -148,7 +174,7 @@ class Service:
 
 @pytest.fixture
 async def service() -> AsyncIterator[Service]:
-    clock, worker = FakeClock(), Worker()
+    clock, worker = Clock(), Worker()
     registry = Registry(clock)
     context = replace(fake_context(clock, MODEL), worker=worker, registry=registry)
     transport = httpx.ASGITransport(app=create_app(context))
@@ -306,8 +332,7 @@ async def test_api_02_a_request_may_finish_while_it_is_canceled(service: Service
     record = await service.chat("mine")
     service.worker.answers.clear()
     call = asyncio.create_task(service.delete("/api/requests/mine"))
-    while not service.worker.canceled:
-        await asyncio.sleep(0)
+    await service.worker.cancel_seen.wait()
     service.worker.release(record.id)
     await service.clock.advance(0)
     service.worker.answers.set()

@@ -84,7 +84,13 @@ def test_obs_01_only_legal_moves_and_final_events_always_end(
     clock: FakeClock, state: RequestState
 ) -> None:
     failures = [failed(code, reason) for code in ErrorCode for reason in (None, *ReasonCode)]
-    events = [queued(ReasonCode.WAIT_MEMORY), ADMITTED, DELTA, FINISHED, *failures]
+    events: list[RequestEvent] = [
+        queued(ReasonCode.WAIT_MEMORY),
+        ADMITTED,
+        DELTA,
+        FINISHED,
+        *failures,
+    ]
     for event in events:
         registry = Registry(clock)
         before = play(registry, *PATH[state])
