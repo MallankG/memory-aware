@@ -29,10 +29,6 @@ def probe() -> Availability:
 
 
 def create(*, separate_gpu: bool = False) -> Platform:
-    """Pass `separate_gpu=bool(backend.device_pools())`.
-
-    `PlatformPlugin.create` has no such argument yet. See docs/handoff/WP-18.md.
-    """
     return WindowsPlatform(separate_gpu=separate_gpu)
 
 
