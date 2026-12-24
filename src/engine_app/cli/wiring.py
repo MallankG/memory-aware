@@ -20,6 +20,7 @@ from engine_app.gateway.app.service import Service, StartFailed
 from engine_app.gateway.app.supervisor import WorkerFailed
 from engine_app.gateway.auth.authenticator import KeyAuthenticator
 from engine_app.gateway.auth.store import KeyStore, KeyStoreError
+from engine_app.gateway.diagnostics.export import provide_settings
 from engine_app.gateway.operator.registry import Registry
 from engine_app.platforms.common.system_clock import SystemClock
 
@@ -111,6 +112,7 @@ def serve(options: ServeOptions) -> None:
             profiles={setup.settings.model: setup.profile},
             command=WORKER_COMMAND,
         )
+        provide_settings(service.app, setup.settings)
         asyncio.run(service.run())
     except (KeyStoreError, StartFailed, WorkerFailed) as error:
         raise SetupProblem(str(error)) from None
