@@ -47,6 +47,7 @@ class ProcessWorker:
     ) -> None:
         self.alias = spec.alias
         self.starts = 0
+        self.status_at: float | None = None
         self.process: asyncio.subprocess.Process | None = None
         self.exit_codes: list[int] = []
         self.ready = asyncio.Event()

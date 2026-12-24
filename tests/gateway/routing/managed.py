@@ -80,18 +80,20 @@ class SimWorker:
         self.start_error: Exception | None = None
         self.status_error: Exception | None = None
         self.silent = False
+        self.status_at: float | None = None
         self.groups: tuple[GroupStatus, ...] = ()
         self.commands: list[Control] = []
         self.log: list[tuple[str, Share]] = []
         self._share = share
         self._script = script
         self._client: FakeWorkerClient | None = None
+        self._gave_up = False
 
     # ManagedWorker
 
     @property
     def ended(self) -> bool:
-        return self.starts > 0 and self._client is None
+        return self._gave_up
 
     async def start(self) -> None:
         self._begin()
@@ -110,6 +112,7 @@ class SimWorker:
     def give_up(self) -> None:
         """The process is gone and no other follows."""
         self._end()
+        self._gave_up = True
 
     def restart(self) -> None:
         """A crash, noticed and repaired. The old process is gone before the next starts."""

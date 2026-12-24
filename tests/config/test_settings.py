@@ -12,6 +12,8 @@ from engine_app.config.secret_text import KEY_PREFIX
 from engine_app.config.settings import (
     ENV_PREFIX,
     KEYS,
+    ModelChoice,
+    load_models,
     load_settings,
     save_settings,
     settings_path,
@@ -327,3 +329,65 @@ def test_a_linked_file_is_not_replaced(platform: PrivatePlatform, tmp_path: Path
     with pytest.raises(SettingsError, match="not a link"):
         save_settings(platform, path, {"port": 2}, POOLS)
     assert target.read_text() == "port = 1\n"
+
+
+SEVERAL = """\
+[[models]]
+alias = "coder"
+weight = 3
+
+[[models]]
+alias = "small"
+"""
+CHOSEN = (ModelChoice("coder", 3), ModelChoice("small", 1))
+
+
+def test_several_models_with_weights(platform: PrivatePlatform) -> None:
+    path = write(platform, SEVERAL)
+    assert load_models(path, environ={}) == CHOSEN
+    assert load(path).model == "coder"
+    empty = write(platform, "")
+    assert load_models(empty, environ={ENV_PREFIX + "MODELS": "coder=3, small"}) == CHOSEN
+    assert load_models(write(platform, 'model = "coder"\n'), environ={}) == (ModelChoice("coder"),)
+
+
+def test_a_stronger_source_replaces_one_model_or_several(platform: PrivatePlatform) -> None:
+    path = write(platform, SEVERAL)
+    one = {ENV_PREFIX + "MODEL": "other"}
+    assert load_models(path, environ=one) == (ModelChoice("other"),)
+    assert load_models(path, environ={}, overrides={"model": "small"}) == (ModelChoice("small"),)
+    several = {ENV_PREFIX + "MODELS": "coder=3,small=1"}
+    assert load_models(write(platform, 'model = "x"\n'), environ=several) == CHOSEN
+
+
+@pytest.mark.parametrize(
+    ("text", "part"),
+    [
+        ('model = "a"\nmodels = [{alias = "b"}]', "not both"),
+        ("models = []", "1 to 5"),
+        ('models = ["coder"]', "table"),
+        ('models = [{alias = "a", share = 1}]', "models.share"),
+        ("models = [{weight = 1}]", "alias"),
+        ('models = [{alias = "a", weight = 0}]', "models.weight"),
+        ('models = [{alias = "a", weight = "2"}]', "models.weight"),
+        ('models = [{alias = "a"}, {alias = "a"}]', "twice"),
+        ("models = [" + ",".join(f'{{alias = "m{n}"}}' for n in range(6)) + "]", "1 to 5"),
+    ],
+)
+def test_wrong_lists_of_models(platform: PrivatePlatform, text: str, part: str) -> None:
+    with pytest.raises(SettingsError, match=part):
+        load_models(write(platform, text), environ={})
+
+
+def test_sec_03_a_key_in_the_list_of_models_is_not_repeated(platform: PrivatePlatform) -> None:
+    path = write(platform, f'models = [{{alias = "{KEY}"}}]')
+    with pytest.raises(SettingsError) as caught:
+        load_models(path, environ={})
+    assert KEY not in str(caught.value)
+
+
+def test_the_list_of_models_is_not_saved(platform: PrivatePlatform) -> None:
+    path = write(platform, SEVERAL)
+    with pytest.raises(SettingsError, match="only be changed in"):
+        save_settings(platform, path, {"models": [{"alias": "x"}]}, POOLS)
+    assert path.read_text() == SEVERAL

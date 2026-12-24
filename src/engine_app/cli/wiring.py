@@ -30,6 +30,7 @@ from engine_app.worker.registry import WorkerSpec, divide
 from engine_app.worker.setup import weight_bytes
 
 LEAST_TEMPORARY = 256 * MIB
+"""For one of several models. The least that PRD section 7 allows for a step."""
 WORKER_COMMAND: Sequence[str] | None = None
 """How to start the worker process. None for the real one. Tests replace it."""
 
@@ -137,17 +138,16 @@ def _ask_pools(backend: str) -> tuple[PoolCapacity, ...]:
         devices = tuple(library.device_pools())
     finally:
         library.close()
-    return (*platform(separate_gpu=bool(devices)).pools(), *devices)
+    pools = (*platform(separate_gpu=bool(devices)).pools(), *devices)
+    return tuple(pool for pool in pools if pool.kind != "cells")  # These have no budget.
 
 
 def shared_setup(
     options: ServeOptions, here: Platform, chosen: Sequence[ModelChoice]
 ) -> SharedSetup:
     file = _settings_file(options, here)
-    backend = options.backend or default_backend()
-    if backend not in discovery.backends():
-        raise SetupProblem(f"There is no backend named {backend!r}.")
     try:
+        backend = options.backend or default_backend()
         models = catalog(here)
         found = {choice: models.resolve(choice.alias, backend) for choice in chosen}
         pools = machine_pools(found[chosen[0]].backend)
@@ -217,6 +217,8 @@ def serve(options: ServeOptions) -> None:
             profiles=profiles,
             command=WORKER_COMMAND,
         )
+        # Parts that need the settings are connected to service.app here, before it runs.
+
         asyncio.run(service.run())
     except (KeyStoreError, StartFailed, WorkerFailed) as error:
         raise SetupProblem(str(error)) from None

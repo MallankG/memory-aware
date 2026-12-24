@@ -58,6 +58,11 @@ class ManagedWorker(WorkerClient, Protocol):
         """It was started, no process is left, and it will not start another by itself."""
         ...
 
+    @property
+    def status_at(self) -> float | None:
+        """Monotonic time of the report that status() returns now. None if it has none."""
+        ...
+
     async def start(self) -> None:
         """Start the first process. Loading may continue after this returns."""
         ...
@@ -142,8 +147,14 @@ class _Entry:
     stopping: bool = False
     """Stays true if stopping failed, because a process may be left."""
     runs: int = 0
+    past_restarts: int = 0
+    """Of workers that were dropped, so that the total never goes down."""
     idle_state: WorkerState = WorkerState.STARTING
     """Shown while there is no worker."""
+
+
+def _restarts(worker: ManagedWorker) -> int:
+    return max(0, worker.starts - 1)
 
 
 class WorkerRegistry:
@@ -210,6 +221,14 @@ class WorkerRegistry:
         """Changes whenever a new process starts for this alias."""
         entry = self._entries[alias]
         return entry.runs, entry.worker.starts if entry.worker else 0
+
+    @property
+    def restarts(self) -> int:
+        """Processes that replaced a lost one, of all models since the service started."""
+        return sum(
+            entry.past_restarts + (_restarts(entry.worker) if entry.worker else 0)
+            for entry in self._entries.values()
+        )
 
     def _collect(self, alias: str) -> None:
         """Free the share of a worker that gave up, because no process of it is left."""
@@ -278,6 +297,7 @@ class WorkerRegistry:
             entry.stopping = True
         await worker.stop(grace_s)
         if entry.worker is worker:
+            entry.past_restarts += _restarts(worker)
             entry.worker, entry.stopping, entry.idle_state = None, False, afterwards
             self._ledger.release(entry.spec.alias)
 

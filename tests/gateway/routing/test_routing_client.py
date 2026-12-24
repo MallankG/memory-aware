@@ -11,20 +11,23 @@ from engine_app.contracts.errors import ErrorCode
 from engine_app.contracts.gateway import WorkerClient
 from engine_app.contracts.messages import (
     ApplyBudget,
+    Control,
     Failed,
     Finished,
     PauseGroup,
     PreviewBudget,
+    Reply,
     RequestEvent,
     ResumeGroup,
     SetClass,
     Submit,
 )
 from engine_app.contracts.requests import ChatMessage
-from engine_app.contracts.status import GroupStatus
+from engine_app.contracts.status import GroupStatus, StatusReport
+from engine_app.gateway.app.supervisor import NUMBERS_PER_START, first_number
 from engine_app.gateway.fake import DEFAULT_KEYS, FakeRegistry
 from engine_app.gateway.routing import RoutingClient
-from engine_app.gateway.routing.merge import merge_reports
+from engine_app.gateway.routing.merge import GroupNumbers, merge_reports
 from engine_app.platforms.fake.clock import FakeClock
 from engine_app.worker.fake import Script
 
@@ -161,6 +164,72 @@ async def test_the_status_covers_all_workers() -> None:
     assert (pool.baseline, pool.in_use) == (2 * one.baseline, 2 * one.in_use)
     assert [r.id for r in report.requests] == ["req_1", "req_2"]
     assert report.model == "a, b" and report.state_reason == "" and report.generation == 1
+    assert [(w.model, w.state, w.state_reason, w.share) for w in report.workers] == [
+        (alias, WorkerState.READY, "", {"unified": 500}) for alias in "ab"
+    ]
+
+
+async def test_the_projected_peak_is_a_sum_only_if_every_worker_knows_its_part() -> None:
+    g = await gateway()
+    report = await g.workers["a"].status()
+
+    def with_peak(peak: int | None) -> StatusReport:
+        pools = tuple(replace(pool, projected_peak=peak) for pool in report.pools)
+        return replace(report, pools=pools)
+
+    states = dict.fromkeys("ab", WorkerState.READY)
+    held = {alias: {"unified": 500} for alias in "ab"}
+    for other, expected in ((with_peak(200), 500), (with_peak(None), None), (None, None)):
+        reports = {"a": with_peak(300), "b": other}
+        merged = merge_reports(states, reports, held, {"unified": 1000}, 1)
+        assert merged.pools[0].projected_peak == expected
+
+
+async def test_the_age_of_a_status_is_that_of_its_oldest_part() -> None:
+    g = await gateway()
+    client = g.client
+    assert isinstance(client, RoutingClient)
+    g.workers["a"].status_at = 5.0
+    assert client.status_at is None, "nothing is known about the other"
+    g.workers["b"].status_at = 3.0
+    assert client.status_at == 3.0
+    g.workers["b"].status_at = None
+    g.workers["b"].give_up()
+    assert client.status_at == 5.0, "a lost worker has nothing to report"
+    await g.registry.stop_all(0)
+    assert client.status_at is None
+
+
+async def test_the_restart_count_never_goes_down() -> None:
+    g = await gateway()
+    client = g.client
+    assert isinstance(client, RoutingClient) and client.restarts == 0
+    g.workers["a"].restart()
+    g.workers["a"].restart()
+    g.workers["b"].restart()
+    assert client.restarts == 3
+    await g.registry.stop("a", 0)
+    assert client.restarts == 3
+    await g.registry.start("a")
+    assert client.restarts == 3, "a start that was asked for is not a restart"
+    g.workers["a"].restart()
+    assert client.restarts == g.registry.restarts == 4
+
+
+async def test_a_worker_that_gave_up_hides_nothing_and_frees_its_share() -> None:
+    g = await gateway()
+    g.workers["a"].give_up()
+    g.workers["a"].shown = WorkerState.FAILED
+    g.workers["a"].status_error = ConnectionError()
+    report = await g.client.status()
+    assert report.pools[0].in_use is not None, "the lost worker uses nothing"
+    assert [(w.state, w.share) for w in report.workers] == [
+        (WorkerState.FAILED, {}),
+        (WorkerState.READY, {"unified": 500}),
+    ]
+    reply = await g.client.control(apply(600))
+    assert reply.error is None and g.workers["a"].commands == []
+    assert g.fleet.machine.used == {"b": {"unified": 300}}
 
 
 async def test_a_worker_that_does_not_answer_hides_nothing_of_the_other() -> None:
@@ -184,7 +253,8 @@ async def test_the_worst_pressure_and_the_best_state_are_shown() -> None:
         pressure_source="native",
     )
     states = {"a": WorkerState.READY, "b": WorkerState.CRITICAL}
-    report = merge_reports(states, {"a": normal, "b": critical}, {"unified": 1000}, 7)
+    held = {"a": {"unified": 500}, "b": {"unified": 500}}
+    report = merge_reports(states, {"a": normal, "b": critical}, held, {"unified": 1000}, 7)
     assert report.pressure is PressureLevel.CRITICAL and report.state is WorkerState.READY
     assert report.state_reason == "b: Very low."
     assert report.pressure_source == "estimated" and report.generation == 7
@@ -224,6 +294,21 @@ async def test_a_class_change_follows_the_request() -> None:
     await g.client.cancel("req_1", ReasonCode.CANCELED_CLIENT)
     assert [event async for event in stream]
     assert (await g.client.control(change)).error is ErrorCode.REQUEST_NOT_FOUND
+
+
+def test_the_group_ranges_of_the_supervisor_never_meet() -> None:
+    """Every start of ADR 0028 stays inside the block of its process, also after 1,000 starts."""
+    numbers = GroupNumbers()
+    seen: dict[int, tuple[str, tuple[int, int], int]] = {}
+    for starts in (1, 2, 999, 1000, 1001, 2001):
+        for alias in "ab":
+            first = first_number(starts)
+            process = (1, starts)
+            for group in (first, first + NUMBERS_PER_START - 1):
+                public = numbers.public(alias, process, group)
+                assert public not in seen
+                seen[public] = (alias, process, group)
+                assert numbers.find(public) == (alias, process, group)
 
 
 # Budgets
@@ -282,6 +367,27 @@ async def test_a_larger_budget_that_one_worker_does_not_take_is_reported() -> No
     assert reply.error is ErrorCode.INVALID_STATE and "model a " in reply.message
     assert reply.generation == 2 and shares(g) == {"a": 600, "b": 600}
     assert g.fleet.machine.used["a"] == {"unified": 500}, "less than it may use is safe"
+
+
+async def test_an_old_report_does_not_stop_a_budget_change() -> None:
+    """A busy worker shows its last report, with the generation from before."""
+    g = await gateway()
+    worker = g.workers["a"]
+    control = worker.control
+    asked: list[int] = []
+
+    async def newer(command: Control) -> Reply:
+        assert isinstance(command, PreviewBudget | ApplyBudget)
+        asked.append(command.generation)
+        if command.generation != 9:
+            stale = ErrorCode.STALE_VERSION
+            return Reply(call_id=command.call_id, error=stale, generation=9)
+        return await control(command)
+
+    worker.control = newer  # type: ignore[method-assign]
+    assert (await g.client.control(apply(600))).error is None
+    assert asked == [1, 9, 1, 9]
+    assert g.fleet.machine.used["a"] == {"unified": 300}
 
 
 async def test_budgets_that_are_not_allowed() -> None:

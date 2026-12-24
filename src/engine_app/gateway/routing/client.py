@@ -82,9 +82,24 @@ class RoutingClient:
 
     @property
     def restarts(self) -> int:
-        """Of all workers together."""
-        workers = [self._workers.worker(alias) for alias in self._workers.aliases]
-        return sum(max(0, worker.starts - 1) for worker in workers if worker is not None)
+        """Of all workers together, also those that were stopped since. It never goes down."""
+        return self._workers.restarts
+
+    @property
+    def status_at(self) -> float | None:
+        """When the oldest part of a status report was measured. None if a part has no report.
+
+        A worker without a process has nothing to report, so it does not count.
+        """
+        oldest = None
+        for alias in self._workers.aliases:
+            worker = self._workers.worker(alias)
+            if worker is None or worker.ended:
+                continue
+            if (at := worker.status_at) is None:
+                return None
+            oldest = at if oldest is None else min(oldest, at)
+        return oldest
 
     async def submit(self, request: Submit) -> AsyncGenerator[RequestEvent]:
         request_id = request.request_id

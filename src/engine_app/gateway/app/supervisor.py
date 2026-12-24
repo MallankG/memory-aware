@@ -147,6 +147,10 @@ class SupervisedWorker:
     async def status(self) -> StatusReport:
         return await self.link.status()
 
+    @property
+    def status_at(self) -> float | None:
+        return self.link.status_at
+
     async def control(self, command: Control) -> Reply:
         reply = await self.link.control(command)
         if isinstance(command, ApplyBudget) and reply.error is None and self._applied is not None:
