@@ -52,7 +52,7 @@ class QuickClock:
         return self.now
 
     async def sleep(self, seconds: float) -> None:
-        self.now += seconds + self.late
+        self.now += seconds + (self.late if seconds else 0)
         await asyncio.sleep(0)
 
 
@@ -254,7 +254,8 @@ def test_the_child_ends_without_its_parent(monkeypatch: pytest.MonkeyPatch, clos
     """Called directly here: a closed or silent connection makes it return."""
     monkeypatch.setattr(pressure_marks, "SILENCE_S", 0.1)
     monkeypatch.setattr(pressure_marks, "Path", lambda name: Path("/nowhere"))
-    ours, theirs = multiprocessing.Pipe()
+    ends: Any = multiprocessing.Pipe()
+    ours, theirs = ends
     if closed:
         ours.close()
     pressure_marks.hold_memory(theirs)
