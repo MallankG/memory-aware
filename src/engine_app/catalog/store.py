@@ -243,6 +243,7 @@ class ModelCatalog:
             path = partial / file.name
             if path.exists() and has_digest(path, file, report.peek):
                 report.file(file.size)(file.size)
+                (partial / (file.name + PART)).unlink(missing_ok=True)
             else:
                 path.unlink(missing_ok=True)
                 missing.append(file)
