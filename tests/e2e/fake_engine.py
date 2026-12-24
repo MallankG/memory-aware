@@ -51,8 +51,8 @@ LEVELS = {
 class SharedPlatform(FakePlatform):
     """Several processes with the same root see the same machine."""
 
-    def __init__(self) -> None:
-        super().__init__(Path(os.environ[ROOT]), SystemClock())
+    def __init__(self, *, separate_gpu: bool = False) -> None:
+        super().__init__(Path(os.environ[ROOT]), SystemClock(), separate_gpu=separate_gpu)
 
     async def pressure_events(self) -> AsyncIterator[PressureEvent]:
         while (word := (self.root / PRESSURE_FILE).read_text()) != "stop":
