@@ -63,6 +63,7 @@ class FakeWorker:
     script: Callable[[Submit], Script] = lambda _: Script()
     state: WorkerState = WorkerState.STARTING
     model: str | None = None
+    generation: int = 1
     waiting: dict[str, tuple[Submit, Script]] = field(default_factory=dict)
 
     def handle(self, message: ToWorker) -> list[ToGateway]:
@@ -73,6 +74,7 @@ class FakeWorker:
                 return [Hello(), State(state=self.state)]
             case Load():
                 self.state, self.model = WorkerState.READY, message.model.alias
+                self.generation = message.first_generation
                 geometry = CacheGeometry("dense", 28 * KIB, 256, UNIFIED)
                 info = ModelInfo(message.model.alias, 32_768, geometry)
                 return [State(state=WorkerState.LOADING), Ready(model=info), self._state()]
@@ -109,7 +111,7 @@ class FakeWorker:
             state=self.state,
             state_reason="",
             model=self.model,
-            generation=1,
+            generation=self.generation,
             pressure=PressureLevel.NORMAL,
             pressure_source="estimated",
             pools=(
