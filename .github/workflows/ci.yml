@@ -16,13 +16,20 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The first build of llama.cpp takes several minutes. setup-uv caches the result.
+    timeout-minutes: 45
     env:
       UV_LOCKED: "1"
+      # A cached build must also run on another runner's processor.
+      CMAKE_ARGS: -DGGML_NATIVE=OFF
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
-      - run: uv sync --extra mlx
+        with:
+          # An older cache with the same key would never be replaced. Change this together with
+          # CMAKE_ARGS, which is not part of the key.
+          cache-suffix: llamacpp-portable
+      - run: uv sync --extra mlx --extra llamacpp
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync ruff check .
         if: ${{ !cancelled() }}

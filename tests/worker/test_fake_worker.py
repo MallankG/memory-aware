@@ -64,3 +64,13 @@ def test_waiting_release_and_cancel() -> None:
     (failed,) = worker.handle(m.Cancel(request_id="b"))
     assert isinstance(failed, m.Failed) and failed.reason is ReasonCode.CANCELED_CLIENT
     assert worker.handle(m.Cancel(request_id="b")) == []
+
+
+def test_a_replacement_counts_from_where_it_is_told() -> None:
+    from engine_app.worker.fake import FakeWorker
+
+    worker = FakeWorker()
+    worker.handle(m.Load(model=MODEL))
+    assert worker.report().generation == 1
+    worker.handle(m.Load(model=MODEL, first_generation=1_000_001))
+    assert worker.report().generation == 1_000_001

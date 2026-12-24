@@ -290,6 +290,23 @@ async def test_many_scrapes_ask_the_worker_once_per_second() -> None:
     assert service.worker.questions == 2
 
 
+async def test_the_age_counts_from_when_the_report_was_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A busy worker answers at once, but with the report from before a long step."""
+    service = Service.create()
+    made = service.clock.monotonic()
+    monkeypatch.setattr(ScriptedWorker, "status_at", made, raising=False)
+    await service.clock.advance(7)
+    source = StatusSource(service.worker, service.clock)
+    for _ in range(5):
+        reading = await source.read()
+        assert reading is not None and reading.at == made
+    assert service.worker.questions == 1, "an old report is no reason to ask more often"
+    await service.clock.advance(MAX_AGE_S - 6)
+    assert await source.read() is None
+
+
 async def test_a_slow_worker_gets_one_question_and_delays_no_one_for_long() -> None:
     service = Service.create()
     gate = asyncio.Event()

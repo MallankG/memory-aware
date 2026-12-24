@@ -11,6 +11,7 @@ from engine_app.contracts.enums import WorkerState
 from engine_app.contracts.gateway import WorkerClient
 from engine_app.contracts.platform import Clock
 from engine_app.contracts.status import StatusReport
+from engine_app.gateway.operator.worker_calls import measured_at
 
 REUSE_S = 1.0
 WAIT_S = 1.0
@@ -26,6 +27,7 @@ _SILENT = (WorkerState.STARTING, WorkerState.LOADING, WorkerState.FAILED)
 @dataclass(frozen=True, slots=True)
 class Reading:
     at: float
+    """When the report was made, which can be long before it arrived."""
     report: StatusReport
 
 
@@ -35,6 +37,7 @@ class StatusSource:
         self._clock = clock
         self._wait_s = wait_s
         self._last: Reading | None = None
+        self._arrived = 0.0
         self._question: asyncio.Task[None] | None = None
 
     async def read(self) -> Reading | None:
@@ -42,17 +45,19 @@ class StatusSource:
         if self._worker.state in _SILENT:
             self._forget()
             return None
-        if self._last is not None and self._age(self._last) < REUSE_S:
-            return self._last
+        if self._last is not None and self._clock.monotonic() - self._arrived < REUSE_S:
+            return self._recent()
         if self._question is None or self._question.done():
             self._question = asyncio.create_task(self._ask())
         # Unlike wait_for, this leaves the question open when time is up.
         await asyncio.wait({self._question}, timeout=self._wait_s)
-        last = self._last
-        return last if last is not None and self._age(last) <= MAX_AGE_S else None
+        return self._recent()
 
-    def _age(self, reading: Reading) -> float:
-        return self._clock.monotonic() - reading.at
+    def _recent(self) -> Reading | None:
+        last = self._last
+        if last is None or self._clock.monotonic() - last.at > MAX_AGE_S:
+            return None
+        return last
 
     def _forget(self) -> None:
         """What the last process said does not describe the next one."""
@@ -68,4 +73,5 @@ class StatusSource:
         except Exception:
             # The scrape shows that there is no status. The text could quote private data.
             return
-        self._last = Reading(self._clock.monotonic(), report)
+        self._last = Reading(measured_at(self._worker, self._clock), report)
+        self._arrived = self._clock.monotonic()

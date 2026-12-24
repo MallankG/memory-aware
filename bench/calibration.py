@@ -7,7 +7,7 @@ import hashlib
 
 from engine_app.contracts.backend import ModelInfo
 from engine_app.contracts.requests import Limits
-from engine_app.engine.calibration import Size
+from engine_app.engine.calibration import Size, grain
 from engine_app.memory import CalibrationTable
 
 from .trace import Trace
@@ -15,7 +15,7 @@ from .trace import Trace
 
 def sizes(trace: Trace, limits: Limits, info: ModelInfo, rows_per_group: int) -> list[Size]:
     """Every group size the trace can lead to, with the engine or with the control."""
-    block = info.geometry.block_tokens
+    block = grain(info)
     longest = [r.prompt_tokens + r.max_output_tokens for r in trace.requests]
     # The policy prices this row before it admits other work beside the interactive reserve.
     longest.append(limits.reserve_prompt_tokens + limits.reserve_output_tokens)

@@ -164,6 +164,7 @@ const checks = {
       "budget setting 4,096 mib",
       "in use measured unknown",
       "reserved forecast 512 mib",
+      "peak of the running work forecast unknown",
       "available measured unknown",
       "in use when idle measured 1,024 mib",
       "total machine 8,192 mib",
@@ -173,11 +174,29 @@ const checks = {
       [...document.querySelectorAll("#report .main")]
         .filter((n) => getComputedStyle(n).fontStyle === "italic")
         .map((n) => n.textContent));
-    const reserved = ["294 MiB", "512 MiB"];
+    const reserved = ["294 MiB", "2,600 MiB", "512 MiB", "unknown"];
     const peaks = Array(3).fill("3,484 MiB");
     assert.deepEqual(slanted, [...reserved, ...peaks, "231 MiB", "0.0%", "63 MiB", "16.7%"]);
     assert.equal(await page.locator("#active tr").count(), 2);
     assert.match(await page.locator("#groups").innerText(), /Paused/);
+  },
+
+  async ui_01_lists_the_workers_of_several_models(page) {
+    await connect(page);
+    assert.equal(await page.locator("#workers-section").count(), 0, "one model needs no table");
+    const GIB = 1024 ** 3;
+    await report((r) => {
+      r.workers = [
+        { model: "coder", state: "ready", state_reason: "", share: { unified: 3 * GIB } },
+        { model: "<b>small</b>", state: "failed", state_reason: "Not working.", share: {} },
+      ];
+    });
+    await page.locator("#refresh").click();
+    await text(page, '#workers tr[data-key="coder"]', /coder\s+Ready\s+3,072 MiB/);
+    await text(page, "#workers tr:last-child", /<b>small<\/b>\s+Failed\s+Not working\.\s+None/);
+    await report((r) => { r.workers = []; });
+    await page.locator("#refresh").click();
+    await page.locator("#workers-section").waitFor({ state: "detached" });
   },
 
   async ui_01_without_a_worker_report_nothing_looks_like_zero(page) {

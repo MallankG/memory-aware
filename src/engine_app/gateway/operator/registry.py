@@ -8,7 +8,12 @@ from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from engine_app.contracts.enums import STATE_TRANSITIONS, ReasonCode, RequestState
+from engine_app.contracts.enums import (
+    STATE_TRANSITIONS,
+    ReasonCode,
+    RequestState,
+    ServiceClass,
+)
 from engine_app.contracts.errors import ApiError, ErrorCode
 from engine_app.contracts.gateway import Principal, RequestRecord
 from engine_app.contracts.messages import Admitted, Delta, Failed, Finished, Queued, RequestEvent
@@ -102,6 +107,16 @@ class Registry:
         if new.state.is_final:
             self._finished.setdefault(new.client_id, deque()).append(new.id)
             self._forget_old()
+        return new
+
+    def set_class(self, request_id: RequestId, service_class: ServiceClass) -> RequestRecord:
+        old = self._records.get(request_id)
+        if old is None:
+            raise _not_found()
+        if old.state.is_final:
+            return old
+        new = replace(old, service_class=service_class)
+        self._records[request_id] = new
         return new
 
     def find(self, principal: Principal, any_id: str) -> RequestRecord:

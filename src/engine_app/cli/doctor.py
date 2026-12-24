@@ -25,7 +25,7 @@ from engine_app.contracts.memory import MIB
 from engine_app.contracts.platform import Platform, PlatformPlugin, PressureEvent
 from engine_app.contracts.requests import Settings
 from engine_app.gateway.auth.store import ADMIN, KeyStore, KeyStoreError
-from engine_app.worker.calibration import CalibrationStore, calibration_source
+from engine_app.worker.calibration import CalibrationStore, calibration_source, device_of
 
 GIB = 1024 * MIB
 DISK_LOW = 10 * GIB
@@ -246,7 +246,7 @@ def check_models(
             unusable.append(copy.alias)
             continue
         model = catalog.resolve(copy.alias, copy.backend)
-        device = backends[copy.backend].probe().reason
+        device = device_of(backends[copy.backend].probe())
         if tables.find(model, calibration_source(model, device)) is None:
             unmeasured.append(copy.alias)
     if unusable:
