@@ -1,8 +1,10 @@
 """Prices group layouts for both cache layouts. See PRD section 7."""
 
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from bisect import bisect_left
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from functools import lru_cache
 
 from engine_app.contracts.backend import BackendMemory
 from engine_app.contracts.memory import (
@@ -10,7 +12,9 @@ from engine_app.contracts.memory import (
     Bytes,
     CacheGeometry,
     GroupShape,
+    MemoryModel,
     Operation,
+    OperationKind,
     PoolFacts,
     PoolId,
     RowShape,
@@ -19,8 +23,11 @@ from engine_app.contracts.memory import (
 from .calibration import OPERATION_KINDS, CalibrationTable
 
 MARGIN_FLOOR = 384 * MIB
+MOST_PRICES = 4096
+"""Prices one model remembers, more than a table and the limits of a service can ask for."""
 
 
+@lru_cache(maxsize=64)
 def safety_margin(budget: int) -> int:
     """H: the larger of 384 MiB or 10% of the budget, rounded up to whole MiB."""
     return max(MARGIN_FLOOR, -(-budget // (10 * MIB)) * MIB)
@@ -34,6 +41,12 @@ class LayoutMemoryModel:
     calibration: CalibrationTable
     device_pool: PoolId | None = None
     """Pool for temporary memory. Required for cells, where it differs from the cache pool."""
+    _prices: dict[tuple[OperationKind, int, int, int], int] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    """Prices found before. A corrected model is a new object, so it starts without any."""
+    _sizes: tuple[int, ...] = field(default=(), init=False, repr=False, compare=False)
+    """Measured row lengths, shortest first. A row is priced as the next one that covers it."""
 
     def __post_init__(self) -> None:
         if self.geometry.block_tokens < 1 or self.geometry.bytes_per_token < 0:
@@ -43,6 +56,12 @@ class LayoutMemoryModel:
                 raise ValueError("a cells layout needs device_pool, separate from the cells pool")
         elif self.device_pool not in (None, self.geometry.pool):
             raise ValueError("a dense layout uses its cache pool for temporary memory")
+        sizes = sorted({point.positions for point in self.calibration.points})
+        object.__setattr__(self, "_sizes", tuple(sizes))
+
+    @property
+    def cache_pool(self) -> PoolId:
+        return self.geometry.pool
 
     @property
     def temporary_pool(self) -> PoolId:
@@ -57,7 +76,21 @@ class LayoutMemoryModel:
         return {self.geometry.pool: positions * self.geometry.bytes_per_token}
 
     def transient(self, op: Operation) -> Bytes:
-        return {self.temporary_pool: self.calibration.transient(op)}
+        rows = op.after.rows
+        longest = max((row.positions for row in rows), default=0)
+        return {self.temporary_pool: self.temporary(op.kind, len(rows), longest, op.chunk_tokens)}
+
+    def temporary(self, kind: OperationKind, rows: int, longest: int, chunk: int) -> int:
+        """As `transient`, in bytes, for a group of this size after the operation."""
+        longest = self._covering(longest)
+        key = kind, rows, longest, chunk
+        price = self._prices.get(key)
+        if price is None:
+            price = self.calibration.price(kind, rows, longest, chunk)
+            if len(self._prices) >= MOST_PRICES:
+                self._prices.clear()
+            self._prices[key] = price
+        return price
 
     def padding_share(self, shape: GroupShape) -> Fraction:
         capacities = self._capacities(shape)
@@ -143,7 +176,58 @@ class LayoutMemoryModel:
         if corrected:
             table = table.raised(op, temporary)
         model = self if table is self.calibration else replace(self, calibration=table)
+        if model is not self and not corrected:
+            # Only `observed` has changed, and no price depends on that.
+            object.__setattr__(model, "_prices", self._prices)
         return Observation(model, predicted, measured, temporary, corrected)
+
+    # For the policy, which asks for many prices that differ in one row or not at all
+
+    def prices_like(self, other: MemoryModel) -> bool:
+        """True if `other` gives the same answers, because only a note in its table differs."""
+        return isinstance(other, LayoutMemoryModel) and other._prices is self._prices
+
+    def same_price(self, row: RowShape) -> RowShape:
+        """One row that stands for all with the same price, in every group and beside any row.
+
+        A price depends on the capacity of a row and on the measured size that covers it. The
+        longest row with both the same has the same price.
+        """
+        end = _capacity(row, self.geometry.block_tokens)
+        covering = self._covering(row.positions)
+        longest = min(end, covering)
+        return RowShape(longest - 1, 1) if longest > 1 else row
+
+    def _covering(self, positions: int) -> int:
+        """The measured length that sets the price, or the length itself if none covers it."""
+        at = bisect_left(self._sizes, positions)
+        return self._sizes[at] if at < len(self._sizes) else positions
+
+    def extend(self, group: GroupShape) -> "_Extension":
+        capacities = self._capacities(group)
+        return _Extension(
+            self,
+            len(capacities) + 1,
+            sum(capacities),
+            max(capacities, default=0),
+            max((row.positions for row in group.rows), default=0),
+        )
+
+    def peaks(self, facts: Mapping[PoolId, PoolFacts], least: Bytes) -> "_Peaks":
+        """`projected_peak` for facts that stay the same, with at least `least` reserved."""
+        pools: list[tuple[int, int, int] | None] = []
+        for pool, fact in facts.items():
+            if self._is_cells(pool):
+                pools.append(None)
+                continue
+            margin = safety_margin(fact.budget)
+            if fact.live_cache <= least.get(pool, 0):
+                # K is never below L, so W + K and A + K - L grow alike and one of them is higher.
+                base = max(fact.baseline, fact.in_use - fact.live_cache)
+                pools.append((base + margin, 0, 0))
+            else:
+                pools.append((fact.baseline + margin, fact.in_use + margin, fact.live_cache))
+        return _Peaks(tuple(pools))
 
     def _is_cells(self, pool: PoolId) -> bool:
         """A fixed supply: nothing temporary is allocated there and it needs no margin."""
@@ -151,7 +235,58 @@ class LayoutMemoryModel:
 
     def _capacities(self, shape: GroupShape) -> list[int]:
         block = self.geometry.block_tokens
-        return [-(-row.positions // block) * block for row in shape.rows]
+        return [_capacity(row, block) for row in shape.rows]
+
+
+@dataclass(frozen=True, slots=True)
+class _Extension:
+    """Prices of one group with one more row, from a few sums over the rows it has now."""
+
+    model: LayoutMemoryModel
+    rows: int
+    """With the new one."""
+    capacities: int
+    largest: int
+    longest: int
+
+    def padding_share(self, row: RowShape) -> Fraction:
+        geometry = self.model.geometry
+        if geometry.layout == "cells":
+            return Fraction(0)
+        capacity = _capacity(row, geometry.block_tokens)
+        whole = self.rows * max(self.largest, capacity)
+        return Fraction(whole - self.capacities - capacity, whole)
+
+    def cost(
+        self, kinds: Sequence[OperationKind], row: RowShape, chunk_tokens: int
+    ) -> tuple[int, int]:
+        """Reserved cache, and the highest temporary memory of these operations."""
+        geometry = self.model.geometry
+        capacity = _capacity(row, geometry.block_tokens)
+        if geometry.layout == "dense":
+            positions = self.rows * max(self.largest, capacity)
+        else:
+            positions = self.capacities + capacity
+        longest = max(self.longest, row.positions)
+        price = self.model.temporary
+        temporary = max([price(kind, self.rows, longest, chunk_tokens) for kind in kinds])
+        return positions * geometry.bytes_per_token, temporary
+
+
+@dataclass(frozen=True, slots=True)
+class _Peaks:
+    """The formula of PRD section 7. Equal values give equal peaks."""
+
+    pools: tuple[tuple[int, int, int] | None, ...]
+    """W, A and L, the first two with the margin. None for cells, where the cache is all."""
+
+    def __call__(self, reserved: Sequence[int], transient: Sequence[int]) -> list[int]:
+        return [
+            cache
+            if pool is None
+            else max(pool[0] + cache, pool[1] + max(0, cache - pool[2])) + temporary
+            for pool, cache, temporary in zip(self.pools, reserved, transient, strict=False)
+        ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +305,10 @@ class Observation:
     @property
     def overestimate(self) -> int:
         return max(0, self.predicted - self.measured)
+
+
+def _capacity(row: RowShape, block: int) -> int:
+    return -(-row.positions // block) * block
 
 
 def _base(fact: PoolFacts, cache: int) -> int:

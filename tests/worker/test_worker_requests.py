@@ -307,18 +307,22 @@ def test_an_edit_from_before_a_restart_is_refused(tmp_path: Path) -> None:
     peer.send(submit("r1", tokens=1000))
     assert host.backend.step_gate.reached.wait(PATIENCE_S)
     old = m.ApplyBudget(call_id="budget", budgets={UNIFIED: 4096 * MIB}, generation=1)
-    peer.send(old, m.PauseGroup(call_id="group", group_id=1, version=1))
+    # Everything is asked during the held step. Afterwards the request may end at any moment.
+    edit = m.PauseGroup(call_id="group", group_id=1, version=1)
+    peer.send(old, edit, m.GetStatus(call_id="status"))
     host.backend.hold_steps = False
     host.backend.step_gate.opened.set()
     replies: dict[str, m.Reply] = {}
-    while len(replies) < 2:
-        found = peer.until(lambda x: isinstance(x, m.Reply) and x.call_id in ("budget", "group"))
-        assert isinstance(found, m.Reply)
-        replies[found.call_id] = found
+    report: StatusReport | None = None
+    while len(replies) < 2 or report is None:
+        found = peer.until(lambda x: isinstance(x, m.Reply | m.Status))
+        if isinstance(found, m.Status):
+            report = found.report
+        elif isinstance(found, m.Reply):
+            replies[found.call_id] = found
     assert replies["budget"].error is ErrorCode.STALE_VERSION
     assert replies["budget"].generation == first
     assert replies["group"].error is ErrorCode.REQUEST_NOT_FOUND
-    report = status(peer)
     assert report.generation == first
     assert [(group.id, group.paused) for group in report.groups] == [(first, False)]
     host.close()

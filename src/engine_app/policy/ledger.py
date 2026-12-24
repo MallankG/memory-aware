@@ -1,35 +1,31 @@
 """Reservations and placement while one plan is being built."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
-from fractions import Fraction
+from dataclasses import dataclass
+from operator import add, attrgetter
 
 from engine_app.contracts.backend import GroupId
 from engine_app.contracts.enums import ReasonCode, ServiceClass
-from engine_app.contracts.memory import (
-    Bytes,
-    GroupShape,
-    MemoryModel,
-    OperationKind,
-    RowShape,
-    UncalibratedShape,
-)
+from engine_app.contracts.memory import Bytes, OperationKind, RowShape
 from engine_app.contracts.policy import GroupState
-from engine_app.contracts.requests import Limits
 
-from .pricing import Facts, Pricer, add, highest, idle
+from .pricing import Facts, Layout, Peak, Pricer, Prices, Row, Sizes
+
+NOTHING: Bytes = {}
+MOST_LEDGERS = 2
+"""For each set of prices."""
 
 
 @dataclass(frozen=True, slots=True)
 class Group:
     id: GroupId
     service_class: ServiceClass
-    shape: GroupShape
-    prompt_left: tuple[int, ...]
-    reserved: Bytes
-    lifetime: Bytes
-    last_dispatch: int = 0
-    paused: bool = False
+    shapes: tuple[RowShape, ...]
+    prefilling: bool
+    paused: bool
+    layout: Layout
+    reserved: Sizes
+    lifetime: Sizes
 
     @property
     def interactive(self) -> bool:
@@ -40,198 +36,210 @@ class Group:
 class Option:
     """One priced way to start a request."""
 
-    group: Group
-    """The group as it would be after the admission."""
-    is_new: bool
-    padding: Fraction
-    peak: Bytes
-    fits: bool
-    keeps_reserve: bool
-    """A reference interactive request would still fit. Always true for interactive work."""
-    within_reserve: bool
-    """Interactive work as a whole would stay inside its reserve."""
+    target: Group | None
+    """The group to join, or None for a new one."""
+    reserved: Sizes
+    lifetime: Sizes
+    """Of the group after the admission."""
+    peak: Peak
 
 
 @dataclass(frozen=True, slots=True)
 class Refusal:
     reason: ReasonCode
-    peak: Bytes = field(default_factory=dict)
+    peak: Bytes
+
+
+@dataclass(frozen=True, slots=True)
+class _Beside:
+    """All groups but the one that a request may join."""
+
+    interactive: Sizes
+    other: Sizes
+    both: Sizes
+    lifetime: Sizes
+    interactive_groups: int
+    interactive_rows: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Places:
+    """Where requests of one class may go."""
+
+    refusal: ReasonCode | None
+    """No request of this class can start at all."""
+    targets: tuple[tuple[Group | None, _Beside], ...] = ()
+    """Groups to join, and None for a new one, each with all other groups."""
+    group_refusal: ReasonCode | None = None
 
 
 class Ledger:
-    """Reservations of all groups, including those the plan has already admitted."""
+    """Reservations of all groups. It never changes: an admission gives a new ledger.
 
-    def __init__(
-        self,
-        groups: Iterable[GroupState],
-        next_group_id: GroupId,
-        facts: Facts,
-        limits: Limits,
-        memory: MemoryModel,
-        chunk: int,
-    ) -> None:
-        self._pricer = Pricer(memory, facts)
-        self._limits = limits
-        self._memory = memory
-        self._chunk = chunk
-        self._next_id = next_group_id
-        self.groups = {g.id: self._load(g) for g in sorted(groups, key=lambda g: g.id)}
-        self._outcomes: dict[tuple[ServiceClass, RowShape, bool], Option | Refusal] = {}
+    So its answers can be kept, and most plans find the same ledger as the plan before.
+    """
 
-        reference = GroupShape(
-            (RowShape(limits.reserve_prompt_tokens, limits.reserve_output_tokens),)
+    def __init__(self, groups: dict[GroupId, Group], prices: Prices, pricer: Pricer) -> None:
+        self.groups = groups
+        self._prices = prices
+        self._pricer = pricer
+        self._limits = prices.limits
+        self._everything = self._without(None)
+        self._places: dict[ServiceClass, _Places] = {}
+        self.answers: dict[tuple[bool, bool], dict[Row, Option | Refusal]] = {}
+        """Belongs to the planner, which knows the rules besides memory."""
+
+    def with_request(
+        self, option: Option, service_class: ServiceClass, row: RowShape, group_id: GroupId
+    ) -> "Ledger":
+        """After starting a request there."""
+        target = option.target
+        shapes = (*(target.shapes if target else ()), row)
+        group = Group(
+            group_id,
+            service_class,
+            shapes,
+            True,
+            False,
+            self._prices.layout(shapes),
+            option.reserved,
+            option.lifetime,
         )
-        self._reference = memory.reserved(reference)
-        self._reference_lifetime: Bytes | None
-        try:
-            self._reference_lifetime = self._pricer.lifetime(reference, True, chunk)
-        except UncalibratedShape:
-            self._reference_lifetime = None
+        return Ledger({**self.groups, group_id: group}, self._prices, self._pricer)
 
-    def _load(self, state: GroupState) -> Group:
-        left = tuple(max(0, row.shape.prompt_tokens - row.prompt_done) for row in state.rows)
-        try:
-            lifetime = self._pricer.lifetime(state.shape, any(left), self._chunk)
-        except UncalibratedShape:
-            lifetime = {}  # It cannot run, so it must not hold back other groups.
-        return Group(
-            state.id,
-            state.service_class,
-            state.shape,
-            left,
-            self._memory.reserved(state.shape),
-            lifetime,
-            state.last_dispatch,
-            state.paused,
-        )
-
-    def when_idle(self) -> "Ledger":
-        return Ledger((), 1, idle(self._pricer.facts), self._limits, self._memory, self._chunk)
-
-    def commit(self, option: Option) -> None:
-        self.groups[option.group.id] = option.group
-        if option.is_new:
-            self._next_id += 1
-        self._outcomes.clear()
+    def _without(self, target: Group | None) -> _Beside:
+        """Sums over the other groups. The same for every request, so they are made once."""
+        interactive = other = lifetime = self._prices.nothing
+        groups = rows = 0
+        for group in self.groups.values():
+            if group is target:
+                continue
+            if group.interactive:
+                interactive = tuple(map(add, interactive, group.reserved))
+                groups += 1
+                rows += len(group.shapes)
+            else:
+                other = tuple(map(add, other, group.reserved))
+            lifetime = tuple(map(max, lifetime, group.lifetime))
+        both = tuple(map(add, interactive, other))
+        return _Beside(interactive, other, both, lifetime, groups, rows)
 
     # Pricing
 
-    def price(
-        self, service_class: ServiceClass, row: RowShape, target: Group | None = None
-    ) -> Option | None:
-        """Price a join, or a new group if there is no target. None if it is not calibrated."""
-        before = target.shape if target else GroupShape()
-        after = GroupShape((*before.rows, row))
-        try:
-            lifetime = self._pricer.lifetime(after, True, self._chunk)
-            if target:
-                join = self._pricer.transient(("join",), before, after, self._chunk)
-                lifetime = highest((lifetime, join))
-            group = Group(
-                target.id if target else self._next_id,
-                service_class,
-                after,
-                (*(target.prompt_left if target else ()), row.prompt_tokens),
-                self._memory.reserved(after),
-                lifetime,
-                target.last_dispatch if target else 0,
-            )
-        except UncalibratedShape:
-            return None
-
-        groups = [g for g in self.groups.values() if g is not target] + [group]
-        interactive = [g for g in groups if g.interactive]
-        held_interactive = add(g.reserved for g in interactive)
-        held_other = add(g.reserved for g in groups if not g.interactive)
-        reserved = add((held_interactive, held_other))
+    def _peak(self, beside: _Beside, reserved: Sizes, lifetime: Sizes) -> Peak:
+        """With a group that costs this much beside the others."""
         # Covers every group, so an admission can never leave another group unable to run.
-        transient = highest(g.lifetime for g in groups)
-        peak = self._pricer.peak(reserved, transient)
-        limits = self._limits
-        return Option(
-            group=group,
-            is_new=target is None,
-            padding=self._memory.padding_share(after),
-            peak=peak,
-            fits=self._pricer.fits(reserved, peak),
-            keeps_reserve=group.interactive
-            or self._keeps_reserve(held_interactive, held_other, transient),
-            within_reserve=len(interactive) <= limits.reserved_interactive_groups
-            and sum(len(g.shape.rows) for g in interactive) <= limits.reserved_interactive_rows
-            and all(size <= self._reference.get(p, 0) for p, size in held_interactive.items()),
+        return self._pricer.peak(
+            tuple(map(add, beside.both, reserved)), tuple(map(max, beside.lifetime, lifetime))
         )
 
-    def _keeps_reserve(self, interactive: Bytes, other: Bytes, transient: Bytes) -> bool:
-        """Running interactive work uses the reserve first, so only the rest is kept free."""
-        if self._reference_lifetime is None:
-            return False
-        reserved = add((other, highest((interactive, self._reference))))
-        peak = self._pricer.peak(reserved, highest((transient, self._reference_lifetime)))
-        return self._pricer.fits(reserved, peak)
+    def _keeps_reserve(self, row: Row, option: Option, beside: _Beside) -> bool:
+        """A reference interactive request would still fit. Always true for interactive work."""
+        return row.interactive or self._prices.keeps_reserve(
+            self._pricer,
+            beside.interactive,
+            tuple(map(add, beside.other, option.reserved)),
+            tuple(map(max, beside.lifetime, option.lifetime)),
+        )
+
+    def _within_reserve(self, row: Row, option: Option, beside: _Beside) -> bool:
+        """Interactive work as a whole would stay inside its reserve."""
+        limits = self._limits
+        held, groups, rows = beside.interactive, beside.interactive_groups, beside.interactive_rows
+        if row.interactive:
+            held = tuple(map(add, held, option.reserved))
+            groups += 1
+            rows += 1 + (len(option.target.shapes) if option.target else 0)
+        return (
+            groups <= limits.reserved_interactive_groups
+            and rows <= limits.reserved_interactive_rows
+            and all(map(int.__le__, held, self._prices.reference))
+        )
 
     def step_fits(self, group: Group, chunk: int) -> bool:
         # One label per step, also when it mixes both. The engine must measure under the same one.
-        kind: OperationKind = "prefill" if any(group.prompt_left) else "decode"
-        try:
-            transient = self._pricer.transient((kind,), group.shape, group.shape, chunk)
-        except UncalibratedShape:
+        kind: OperationKind = "prefill" if group.prefilling else "decode"
+        transient = group.layout.step(kind, chunk)
+        return transient is not None and self._pricer.peak(self._everything.both, transient).fits
+
+    def is_servable(self, row: Row) -> bool:
+        """On this ledger, the request fits in a new group without using the reserve."""
+        cost = self._prices.new_group.cost(row)
+        if cost is None:
             return False
-        reserved = add(g.reserved for g in self.groups.values())
-        return self._pricer.fits(reserved, self._pricer.peak(reserved, transient))
+        option = Option(None, *cost, self._peak(self._everything, *cost))
+        return option.peak.fits and self._keeps_reserve(row, option, self._everything)
 
     # Placement
 
-    def place(self, service_class: ServiceClass, row: RowShape, confined: bool) -> Option | Refusal:
+    def place(self, row: Row, confined: bool) -> Option | Refusal:
         """Choose where a request goes. `confined` keeps interactive work inside its reserve."""
-        key = (service_class, row, confined)
-        if key not in self._outcomes:
-            self._outcomes[key] = self._place(service_class, row, confined)
-        return self._outcomes[key]
+        places = self._places.get(row.service_class)
+        if places is None:
+            places = self._places[row.service_class] = self._find_places(row.service_class)
+        if places.refusal is not None:
+            return Refusal(places.refusal, NOTHING)
 
-    def _place(
-        self, service_class: ServiceClass, row: RowShape, confined: bool
-    ) -> Option | Refusal:
-        if (reason := self._row_refusal(service_class)) is not None:
-            return Refusal(reason)
-
-        joinable = [
-            g for g in self.groups.values() if g.service_class is service_class and not g.paused
-        ]
-        compact = [g for g in joinable if self._padding_allowed(g, row)]
-        slot_refusal = self._group_refusal(service_class)
-        targets: list[Group | None] = [*compact]
-        if slot_refusal is None:
-            targets.append(None)
-
-        priced = [o for t in targets if (o := self.price(service_class, row, t)) is not None]
-        fitting = [o for o in priced if o.fits]
+        peaks: list[Peak] = []
+        fitting: list[tuple[Option, _Beside]] = []
+        is_possible = False
+        for target, beside in places.targets:
+            layout = target.layout if target else self._prices.new_group
+            if target and not layout.padding(row)[1]:
+                continue
+            is_possible = True
+            cost = layout.cost(row)
+            if cost is not None:
+                peak = self._peak(beside, *cost)
+                peaks.append(peak)
+                if peak.fits:
+                    fitting.append((Option(target, *cost, peak), beside))
         # Work that needs the whole engine may use the reserve, but only on an idle engine.
-        feasible = [o for o in fitting if o.keeps_reserve or not self.groups]
-        allowed = [o for o in feasible if o.within_reserve or not confined]
+        feasible = [i for i in fitting if not self.groups or self._keeps_reserve(row, *i)]
+        allowed = [o for o, b in feasible if not confined or self._within_reserve(row, o, b)]
         if allowed:
-            return self._best(allowed)
+            return self._best(row, allowed)
 
         if feasible:
             reason = ReasonCode.WAIT_PROTECTED_REQUEST
         elif fitting:
             reason = ReasonCode.WAIT_INTERACTIVE_RESERVE
-        elif targets:
+        elif is_possible:
             reason = ReasonCode.WAIT_MEMORY
-        elif joinable:
+        elif places.targets:
             reason = ReasonCode.WAIT_PADDING
         else:
-            assert slot_refusal is not None
-            reason = slot_refusal
-        return Refusal(reason, min(priced, key=self._tightness).peak if priced else {})
+            assert places.group_refusal is not None
+            reason = places.group_refusal
+        if not peaks:
+            return Refusal(reason, NOTHING)
+        lowest = peaks[0]
+        if any(peak is not lowest for peak in peaks):
+            lowest = min(peaks, key=self._pricer.tightness)
+        return Refusal(reason, lowest.bytes)
+
+    def _find_places(self, service_class: ServiceClass) -> _Places:
+        refusal = self._row_refusal(service_class)
+        if refusal is not None:
+            return _Places(refusal)
+        targets: list[tuple[Group | None, _Beside]] = [
+            (group, self._without(group))
+            for group in self.groups.values()
+            if group.service_class is service_class and not group.paused
+        ]
+        refusal = self._group_refusal(service_class)
+        if refusal is None:
+            targets.append((None, self._everything))
+        return _Places(None, tuple(targets), refusal)
 
     def _row_refusal(self, service_class: ServiceClass) -> ReasonCode | None:
         limits = self._limits
-        rows = sum(len(g.shape.rows) for g in self.groups.values())
+        rows = sum(len(g.shapes) for g in self.groups.values())
         if rows >= limits.max_active:
             return ReasonCode.WAIT_ROW_SLOT
         if service_class is ServiceClass.INTERACTIVE:
             return None
-        other_rows = sum(len(g.shape.rows) for g in self.groups.values() if not g.interactive)
+        other_rows = rows - self._everything.interactive_rows
         if other_rows >= limits.max_active - limits.reserved_interactive_rows:
             return ReasonCode.WAIT_INTERACTIVE_RESERVE
         return None
@@ -253,34 +261,43 @@ class Ledger:
             return ReasonCode.WAIT_INTERACTIVE_RESERVE
         return None
 
-    def _padding_allowed(self, group: Group, row: RowShape) -> bool:
-        share = self._memory.padding_share(GroupShape((*group.shape.rows, row)))
-        return share * 100 <= self._limits.max_padding_percent
-
-    def _best(self, options: list[Option]) -> Option:
-        comfortable = [o for o in options if not o.is_new and self._is_comfortable(o)]
-        if comfortable:
-            return min(comfortable, key=lambda o: (o.padding, o.group.id))
-        return min(options, key=lambda o: (self._tightness(o), o.group.id))
-
-    def _is_comfortable(self, option: Option) -> bool:
+    def _best(self, row: Row, options: list[Option]) -> Option:
         percent = self._limits.comfort_percent
-        return all(
-            option.peak.get(pool, 0) * 100 <= fact.budget * percent
-            for pool, fact in self._pricer.facts.items()
-        )
+        comfortable = [
+            (o.target.layout.padding(row)[0], o.target.id, o)
+            for o in options
+            if o.target is not None and self._pricer.is_comfortable(o.peak, percent)
+        ]
+        if comfortable:
+            return min(comfortable, key=lambda item: item[:2])[2]
+        # Options are in the order of group IDs, a new group last, and the first of equals wins.
+        return min(options, key=lambda o: self._pricer.tightness(o.peak))
 
-    def _tightness(self, option: Option) -> list[Fraction]:
-        """Used share of each budget, fullest pool first. Compares plans over several pools."""
-        return sorted(
-            (
-                Fraction(option.peak.get(pool, 0), max(1, fact.budget))
-                for pool, fact in self._pricer.facts.items()
-            ),
-            reverse=True,
-        )
 
-    def is_servable(self, service_class: ServiceClass, row: RowShape) -> bool:
-        """On this ledger, the request fits in a new group without using the reserve."""
-        option = self.price(service_class, row)
-        return option is not None and option.fits and option.keeps_reserve
+def ledger_for(states: Iterable[GroupState], facts: Facts, prices: Prices) -> Ledger:
+    """The reservations of running work. The same ledger as before, if nothing has changed."""
+    groups = {}
+    for state in sorted(states, key=attrgetter("id")):
+        shapes = tuple([row.shape for row in state.rows])
+        prefilling = any([row.prompt_done < row.shape.prompt_tokens for row in state.rows])
+        layout = prices.layout(shapes)
+        groups[state.id] = Group(
+            state.id,
+            state.service_class,
+            shapes,
+            prefilling,
+            state.paused,
+            layout,
+            layout.reserved,
+            layout.lifetime(prefilling),
+        )
+    reserved = prices.nothing
+    for group in groups.values():
+        reserved = tuple(map(add, reserved, group.reserved))
+    pricer = prices.pricer(facts, reserved)
+    for known in pricer.ledgers:
+        if known.groups == groups:
+            return known
+    ledger = Ledger(groups, prices, pricer)
+    pricer.ledgers = (ledger, *pricer.ledgers[: MOST_LEDGERS - 1])
+    return ledger

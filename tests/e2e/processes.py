@@ -56,6 +56,14 @@ class Child:
         """Everything the program and its children wrote."""
         return self.printed() + self._logs[1].read_text(encoding="utf-8", errors="replace")
 
+    def output_bytes(self) -> int:
+        """Size of everything written so far, without reading it."""
+        return sum(log.stat().st_size for log in self._logs)
+
+    def warnings(self) -> str:
+        """What the program and its children wrote to standard error."""
+        return self._logs[1].read_text(encoding="utf-8", errors="replace")
+
     def members(self) -> list[psutil.Process]:
         """Every running process that belongs to this child, also orphans in other groups."""
         found = []

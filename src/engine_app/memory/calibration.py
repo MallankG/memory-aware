@@ -68,18 +68,29 @@ class CalibrationTable:
 
     def find(self, op: Operation) -> CalibrationPoint:
         """The smallest calibrated shape that covers `op`. Raises UncalibratedShape."""
+        return self._find(op.kind, *_group_size(op), op.chunk_tokens)
+
+    def _find(self, kind: OperationKind, rows: int, positions: int, chunk: int) -> CalibrationPoint:
         for point in self.points:
-            if point.covers(op):
+            if (
+                point.rows >= rows
+                and point.positions >= positions
+                and point.kind == kind
+                and point.chunk_tokens >= chunk
+            ):
                 return point
-        rows, positions = _group_size(op)
         raise UncalibratedShape(
-            f"no calibration covers {op.kind} with {rows} rows, {op.chunk_tokens} chunk tokens "
+            f"no calibration covers {kind} with {rows} rows, {chunk} chunk tokens "
             f"and {positions} positions (table: {self.source})"
         )
 
     def transient(self, op: Operation) -> int:
         """T: the larger of 256 MiB or the calibrated peak plus 20%, in whole MiB."""
-        with_reserve = -(-self.find(op).peak * 6 // (5 * MIB)) * MIB
+        return self.price(op.kind, *_group_size(op), op.chunk_tokens)
+
+    def price(self, kind: OperationKind, rows: int, positions: int, chunk: int) -> int:
+        """T for a group of this size after the operation. The rest of it does not matter."""
+        with_reserve = -(-self._find(kind, rows, positions, chunk).peak * 6 // (5 * MIB)) * MIB
         return max(TRANSIENT_FLOOR, with_reserve)
 
     def record(self, point: CalibrationPoint) -> "CalibrationTable":
