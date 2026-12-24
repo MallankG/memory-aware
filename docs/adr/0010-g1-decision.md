@@ -36,18 +36,20 @@ The coordinating session passed both answers on from the owner.
 
 **What follows from the Mac.** All three traces use the 7B model with the automatic budget of 8,192 MiB, which PRD section 7 allows on 16 GB. The 14B model is not tested.
 
-## Owner decisions still open
+## Settings of the runs
 
-Needed before the first engine run.
+Fixed on 2026-12-24, before the first engine run.
 
-| Decision | Proposal | Owner's answer | Date |
-| --- | --- | --- | --- |
-| Number of pairs per trace | 5 | | |
-| Pause before every run | 120 seconds | | |
-| Gap of the mixed trace, or a change to that trace | See below | | |
-| Readings of the PRD listed below | As listed | | |
+| Setting | Value | Decided by |
+| --- | --- | --- |
+| Mean gap of the mixed trace | 6 seconds. The trace itself did not change (option A of the protocol) | The owner, 2026-12-24 17:16 UTC |
+| Number of pairs per trace | 5 | Used as proposed. The owner was not asked about it separately |
+| Pause before every run | 120 seconds | Used as proposed, in the same way |
+| Readings of the PRD listed below | As listed | Used as proposed, in the same way |
 
-**The mixed trace may not fit this Mac.** With a short gap the questions alone overload it, at about gap < 512 / prompt tokens per second. With a long gap, most questions arrive after the single review has ended. The protocol gives the formulas and an estimate, and compares five options: a gap just above overload, several reviews in sequence, a longer review, shorter questions, or counting only the questions that meet the review. Decide after the speed check. The trace has not been changed.
+**Why 6 seconds.** One question took 5.07 seconds alone in the speed check, so questions alone do not overload the Mac. By the formula of the protocol, *an estimate*, about 10 to 40 of the 100 questions meet the review. The speed check ran on battery power. Repeat it on mains power before the final test. If one question then takes 6 seconds or more, choose the gap again before any engine run.
+
+**The gap is a compromise.** With a short gap the questions alone overload it, at about gap < 512 / prompt tokens per second. With a long gap, most questions arrive after the single review has ended. The protocol gives the formulas and an estimate, and compares five options: a gap just above overload, several reviews in sequence, a longer review, shorter questions, or counting only the questions that meet the review.
 
 ## Readings of the PRD
 
@@ -80,8 +82,8 @@ The owner waived the rule that M2 waits for G1. The risk is that later work is b
 
 | Field | Value |
 | --- | --- |
-| Speed check: T, C | 2.42 s and 5.07 s, median of 3 runs on battery power. Not a gate result. Repeat on mains power before choosing the gap. See `bench/results/m1/raw/speed-check/` |
-| Gap, pause and pairs used | |
+| Speed check: T, C | 2.42 s and 5.07 s, median of 3 runs on battery power. Not a gate result. Repeat on mains power before the final test. See `bench/results/m1/raw/speed-check/` |
+| Gap, pause and pairs used | Set to 6 s, 120 s and 5. Nothing has run yet |
 | Commit | |
 | Reports given to the gate | |
 | Other reports, with the reason for each | |

@@ -11,7 +11,7 @@ The report is `bench-results/final/final-report.md`, with all values in `final-r
 ## Before the first start
 
 1. Install the model: `uv run engine pull coder-7b`. For the test with two models, also `uv run engine pull coder-1.5b`.
-2. Choose the time between the questions of the speed test. Read "The gap conflict" in [the G1 protocol](../../bench/results/m1/README.md), repeat its speed check on mains power, set `gap_s` in `bench/final/settings.toml`, note the choice in [ADR 0010](../adr/0010-g1-decision.md), and commit both. This has to happen before the first engine run.
+2. Repeat the speed check of [the G1 protocol](../../bench/results/m1/README.md) on mains power, but with `--out bench-results/speed-check`. Reports in another folder would count as a change of the code. The speed test asks one question every 6 seconds on average, as chosen in [ADR 0010](../adr/0010-g1-decision.md). If a question alone takes 6 seconds or more, first choose a longer time: set `gap_s` in `bench/final/settings.toml`, note it in the ADR, and commit both. This has to happen before the first engine run.
 3. Connect the Mac to power, turn off Low Power Mode, close other programs, and leave the lid open.
 4. Optional: `uv run python -m bench.final --quick` tries each part. It proves nothing, and its report is in a folder of its own. Its first run also measures the memory of the model, which can take half an hour.
 
@@ -28,13 +28,13 @@ They run in this order. Speed comes before the 24-hour run.
 | `g2_service` | Gate G2: the demonstration, the OpenAI Python client and curl, a killed worker, a lost pressure signal, privacy, no outside connections. It also needs [two real clients](#two-real-clients) that you try yourself |
 | `memory` | Does the service stay in its budget under mixed work, and give memory back? |
 | `pressure` | Overload and simulated pressure on the real model, and the pressure signal of macOS |
-| `g3_platforms` | Gate G3, from another work package |
+| `g3_platforms` | Gate G3: the demonstration on each system. The gate also needs a Linux and a Windows computer with an NVIDIA GPU |
 | `g4_load` | First half of gate G4: 99 of 100 decisions take at most 5 ms with 64 running and 1,000 waiting requests. Also two models with one budget, a lower budget during a review, a paused reply, and a scrape every second. Up to an hour |
 | `g4_endurance` | Second half of gate G4: 24 hours of mixed work end with the memory of the start, within 2%, and an empty ledger |
 
 A part that is not in the code yet is listed as not tested.
 
-The mixed trace of `g1_proof` alone takes at least 3 x pairs x (99 x gap + pause) seconds. With 5 pairs, a pause of 120 seconds and a gap of 5 seconds, that is more than 2.5 hours. The gap here is only an example.
+The mixed trace of `g1_proof` alone takes at least 3 x pairs x (99 x gap + pause) seconds. With 5 pairs, a pause of 120 seconds and a gap of 6 seconds, that is about 3 hours.
 
 ## Two real clients
 

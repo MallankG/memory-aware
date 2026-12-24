@@ -3,9 +3,9 @@
 # bench/results/m1/README.md says how to choose the gap.
 
 [g1]
-# Mean seconds between two questions of the mixed trace. Not chosen yet.
-# gap_s = 0.0
-# Proposals. They count as confirmed once gap_s is set and committed.
+# Mean seconds between two questions of the mixed trace. Chosen by the owner on 2026-12-24.
+gap_s = 6.0
+# Used as proposed.
 pairs = 5
 pause_s = 120.0
 # Confirmed by the owner before any result.

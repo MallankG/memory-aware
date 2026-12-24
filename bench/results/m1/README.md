@@ -69,7 +69,7 @@ If T alone is above 5 seconds, the absolute limit cannot be met. Stop and tell t
 
 ## 4. Choose the gap
 
-`--gap` is the mean time between questions in `mixed`. The default of 1 second may be far too short for this Mac. See [the conflict](#the-gap-conflict) below. The owner has to decide this, and whether the trace changes.
+`--gap` is the mean time between questions in `mixed`. The default of 1 second may be far too short for this Mac. See [the conflict](#the-gap-conflict) below. The owner chose 6 seconds on 2026-12-24 and kept the trace.
 
 ## 5. Fix the settings
 
@@ -179,7 +179,7 @@ p95 looks at the slowest five or six questions. With N below 6, it says almost n
 
 **Estimate for a base M4, not measured on this Mac.** Published llama.cpp figures give about 221 prompt tokens per second for a 7B Q4_0 model ([ggml-org/llama.cpp discussion 4167](https://github.com/ggml-org/llama.cpp/discussions/4167)). That is another runtime and another model. It gives T of about 2.3 s. The default gap of 1 second would then ask for more than twice what the Mac can read. Counting prompts only, a gap of 4.6 s would let about 12 questions meet the review. Use the speed check instead of these figures.
 
-**Options for the owner.** Nothing has been changed.
+**Options.** The owner chose option A with a gap of 6 seconds.
 
 | Option | What it changes |
 | --- | --- |
