@@ -1,6 +1,6 @@
 # 0020 Several workers and one budget
 
-Status: proposed with WP-20.
+Status: proposed with WP-20. Its contract changes were accepted in 0026 and 0028.
 
 ## Decision
 
@@ -38,12 +38,42 @@ A share counts from before the process starts until it is certain that no proces
 | Moment | Share |
 | --- | --- |
 | Start | Taken first. If it does not fit, nothing starts |
-| Crash, silence, state `failed` | Kept. A process that does not answer can still hold memory |
+| Crash, silence, state `failed` | Kept while a process may be left or another will start |
+| Given up after repeated failures | Freed, because the supervisor has collected the last process |
 | Restart | Kept. The supervisor collects the old process before it starts the next |
 | Stop | Freed when `stop()` returns. If `stop()` raises, it is kept and the model cannot start |
 | Smaller budget | Every worker shrinks and confirms first. If one does not, all go back to their old shares |
 | Larger budget | Counted first, then sent to the worker |
 | Lost answer | The larger of the old and new share counts. So does an answer from a process that has been replaced since |
+
+## What a budget change can leave behind
+
+No message reaches two processes at once, so a change of several workers cannot be all or nothing. The order is therefore: preview in every worker, take from every worker that loses memory, commit, then give to every worker that gains. There is one generation for the whole pool.
+
+| What fails | Result | Answer |
+| --- | --- | --- |
+| A preview | Nothing has changed | The error of that worker, with its blockers |
+| Taking memory back | Every worker is sent its old share again, and the old budget and generation stay | The error of that worker |
+| Sending the old share again | That worker works with less than it may use until it restarts | The same |
+| Giving more | The new budget applies. That worker keeps its smaller share until it restarts | `invalid_state`, with the name of the model |
+| The gateway stops halfway | Its workers stop too. The next start uses the settings file | None |
+
+One effect cannot be undone. A smaller share can end waiting requests that would never fit. If another worker then refuses, those requests are gone although the old budget stays. The preview before the first change makes this rare.
+
+In every case the shares together fit both the old and the new budget at that moment.
+
+## Settings and startup
+
+- `model = "coder"` stays valid and starts one worker as before. A service with several models has `[[models]]` with `alias` and `weight`, the most important first. The file may have one of the two. A stronger source, such as an alias on the command line, replaces either.
+- `Settings` has one `model`, and it stays that way: it is the first. `load_models` returns the list, so the contract did not change.
+- The order decides who gives way first, not the weight. A small model can be the important one. The last model gets `victim_order` 0. There are at most five models, because `victim_order` has five values.
+- The gateway must know every pool before it can divide them. Only a backend knows its GPU, so a short-lived process asks it. The gateway itself still loads no model library.
+- The minimum of a model is its weight files, the safety margin and 256 MiB for a step, and never below 1,024 MiB, which every worker requires. If the minimums do not fit, the service refuses to start.
+- One model that cannot load does not stop the others. The service ends only if none can load.
+
+## Group numbers
+
+ADR 0028 starts process number `n` at `1 + ((n - 1) % 1000) * 1,000,000`. The highest range ends at exactly 1,000,000,000. A block of the router therefore holds the numbers from 1 to 1,000,000,000, not from 0, or the last group of the last range would be read as group 0 of the next block. Every process has its own block, so ranges that are used again after 1,000 restarts do not meet either.
 
 ## Memory facts when workers share memory
 
@@ -53,14 +83,7 @@ A share counts from before the process starts until it is certain that no proces
 
 **Pressure can make both cancel work at once.** This was tried with two real engines on the fake backend, one with an interactive and one with a background request. One native critical signal ended both. So did one low reading of available memory. PRS-2 allows only the victims needed, and the lowest class first. Each engine follows the rule, but the service does not. Both engines can also admit their trial request at the same time during recovery.
 
-The router cannot prevent this, because each engine decides alone. Options:
-
-| Option | Effect |
-| --- | --- |
-| `Load.victim_order: int = 0`. An engine waits that many half seconds, with pressure still critical, before its first victim | Small. The second worker usually sees the memory that the first freed. The order is fixed, so it can still end interactive work before background work |
-| The gateway grants each victim, after comparing class and size | Correct order. Needs two messages, and a time limit for a gateway that does not answer |
-
-Recommended: the first option now, the second if both models regularly run close to the critical mark. Either one changes `engine/` and the contracts, so it is not part of WP-20.
+The router cannot prevent this, because each engine decides alone. ADR 0026 therefore added `Load.victim_order`: an engine waits that many half seconds, with pressure still critical, before its first victim. The gateway sends it. The order is fixed, so it can still end interactive work of one model before background work of another. A grant from the gateway for each victim would solve that, and needs two messages and a time limit.
 
 ## What a fixed division costs
 
@@ -79,13 +102,3 @@ Calculated, not measured, for the 7B and 1.5B models of PRD section 7. The budge
 - An operator can change the weights and restart, or stop a model and raise the budget. Lending between running workers would need a grant before each admission. That is left for later, if real use shows the need.
 
 Processes also share the device without the turn weights of section 8. Background work in one worker can slow interactive work in another. A budget does not solve that.
-
-## Proposed contract changes
-
-Nothing here is needed for routing to work.
-
-1. `WorkerClient.models`: change "Loaded aliases" to "Aliases this service runs, also while their worker loads, restarts or is stopped". Otherwise the chat API would answer `model_not_found` for a model that only restarts.
-2. `StatusReport.workers: tuple[WorkerStatus, ...] = ()` with model, state, reason and share per pool. Today the report can only name several models in one text.
-3. `Load.victim_order: int = 0`, see above.
-
-All have defaults, so `PROTOCOL_VERSION` can stay 1.

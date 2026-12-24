@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from functools import partial
 
 import httpx
 import psutil
@@ -59,10 +60,11 @@ class Two:
 
     async def ready(self, *aliases: str) -> None:
         for alias in aliases:
-            worker = self.worker(alias)
-            await worker.wait_started()
-            while worker.state is not WorkerState.READY:
-                await asyncio.sleep(0.01)
+            await self.worker(alias).wait_started()
+            await eventually(partial(self._is_ready, alias))
+
+    def _is_ready(self, alias: str) -> bool:
+        return self.worker(alias).state is WorkerState.READY
 
     def worker(self, alias: str) -> SupervisedWorker:
         found = self.shared.registry.worker(alias)
