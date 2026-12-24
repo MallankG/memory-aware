@@ -1,0 +1,13 @@
+# What the owner fixes before the first engine run of gate G1. Commit every change.
+# The reasons are in docs/adr/0010-g1-decision.md. "The gap conflict" in
+# bench/results/m1/README.md says how to choose the gap.
+
+[g1]
+# Mean seconds between two questions of the mixed trace. Not chosen yet.
+# gap_s = 0.0
+# Proposals. They count as confirmed once gap_s is set and committed.
+pairs = 5
+pause_s = 120.0
+# Confirmed by the owner before any result.
+first_text_limit_s = 5.0
+limit_confirmed_at = 2026-12-23T22:48:00Z

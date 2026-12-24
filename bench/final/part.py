@@ -5,6 +5,9 @@ A part is a module in this folder with
     def run(out: Path, *, quick: bool) -> PartResult
 
 It keeps raw data in `out / name /`. It does not write its own result file, the runner does that.
+
+The report collects `measurements["not_tested"]`, a list of sentences, from every part. Use it for
+gaps that remain although the part passed.
 """
 
 import json

@@ -66,7 +66,7 @@ def run_here(spec: Spec, trace: Trace, run: int) -> RunResult:
     return replay(create(spec), trace, clock, spec.target, run)
 
 
-def _in_child[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+def in_child[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     """Only a child imports a model library. MLX-LM lowers the open-file limit, for example."""
     context = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(max_workers=1, mp_context=context) as pool:
@@ -76,7 +76,7 @@ def _in_child[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -
 def run_in_process(spec: Spec, trace: Trace, run: int) -> RunResult:
     """A fresh process per run, so no cache, compiled code or memory carries over."""
     try:
-        return _in_child(run_here, spec, trace, run)
+        return in_child(run_here, spec, trace, run)
     except BrokenProcessPool:
         records = Recorder(trace, RealClock()).records
         return RunResult(spec.target, run, spec.simulated, records, error="process died")
@@ -177,7 +177,7 @@ def benchmark(
     elif not spec.simulated and spec.calibration is None and set(targets) & set(PRICED):
         progress("measuring temporary memory, before any timed run")
         try:
-            table = _in_child(calibrate_here, spec, trace, calibration)
+            table = in_child(calibrate_here, spec, trace, calibration)
         except BrokenProcessPool as error:
             raise SetupError("the process that measures memory died. Was memory full?") from error
         spec = replace(spec, calibration=table)
@@ -187,7 +187,7 @@ def benchmark(
         if spec.simulated:
             _check(specs[name])
         else:
-            _in_child(_check, specs[name])
+            in_child(_check, specs[name])
 
     def probe(part: Trace) -> dict[str, float]:
         progress(f"measuring arrival times on {targets[0]}")
