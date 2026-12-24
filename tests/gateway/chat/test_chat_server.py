@@ -255,8 +255,8 @@ async def test_api_05_a_reader_that_stops_on_a_real_socket_is_canceled() -> None
         reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=1024)
         payload = json.dumps(body(stream=True)).encode()
         writer.write(
-            f"POST {PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer editor-key\r\n"
-            f"Content-Length: {len(payload)}\r\n\r\n".encode()
+            f"POST {PATH} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+            f"Authorization: Bearer editor-key\r\nContent-Length: {len(payload)}\r\n\r\n".encode()
             + payload
         )
         rid = (await worker.next_submit()).request_id
