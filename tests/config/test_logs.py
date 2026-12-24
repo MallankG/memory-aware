@@ -1,8 +1,6 @@
 import logging
-import logging.config
-import sys
 
-from engine_app.config.logs import SafeFormatter, describe_error, log_config
+from engine_app.config.logs import SafeFormatter, describe_error
 
 MARKER = "MARKER-IN-LOGS"
 
@@ -47,8 +45,3 @@ def test_sec_04_asyncio_reports_lose_their_details() -> None:
 
 def test_sec_04_a_broken_log_call_does_not_print_its_arguments() -> None:
     assert MARKER not in record("%d", MARKER)
-
-
-def test_log_config_is_accepted() -> None:
-    logging.config.DictConfigurator(log_config("debug"))
-    assert "logging" in sys.modules

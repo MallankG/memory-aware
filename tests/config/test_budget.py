@@ -22,7 +22,7 @@ def mib(setting: BudgetSetting, pools: list[PoolCapacity]) -> dict[str, int]:
 
 def test_mem_06_automatic_budget_follows_the_table() -> None:
     assert mib("auto", MAC) == {"unified": 8192}
-    assert mib("auto", GPU) == {"gpu0": 8805, "host": 8192}  # 80% of 12,288 less 1,024.
+    assert mib("auto", GPU) == {"gpu0": 8806, "host": 8192}  # 80% of 12,288 less 1,024.
     assert mib("auto", [pool("host", "host", 16 * GIB)]) == {"host": 8192}
 
 

@@ -96,12 +96,11 @@ def save_settings(
 
     The file is replaced as a whole or not at all.
     """
-    checked = {
+    checked: Layer = {
         name: None if value is None and name in KEYS else _check(name, value, path.name)
         for name, value in changes.items()
     }
-    if checked.get("budget") is not None:
-        check_budget(checked["budget"], pools)
+    check_budget(checked.get("budget") or "auto", pools)
     try:
         with locked(platform, path):
             text = _read(path)
