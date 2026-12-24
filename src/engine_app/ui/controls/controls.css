@@ -12,8 +12,13 @@
 .live-controls td {
   border-block-end: 1px solid;
   overflow-wrap: anywhere;
-  padding: 0.4rem;
+  padding: 0.3rem;
   text-align: start;
+}
+/* Only names chosen by others may break inside a word. */
+.live-controls thead th,
+.live-controls button {
+  overflow-wrap: normal;
 }
 .live-controls button,
 .live-controls input,
