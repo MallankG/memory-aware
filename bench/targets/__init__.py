@@ -9,8 +9,9 @@ import psutil
 
 from engine_app import discovery
 from engine_app.contracts.backend import ModelBackend, ModelInfo
-from engine_app.contracts.memory import MIB, UNIFIED
+from engine_app.contracts.memory import MIB, UNIFIED, PoolId
 from engine_app.contracts.requests import Limits, ModelRef
+from engine_app.engine.calibration import home_pool, layout_model
 from engine_app.memory import CalibrationTable, LayoutMemoryModel, synthetic_table
 
 from ..target import Target
@@ -46,25 +47,26 @@ class Spec:
         return self.backend == FAKE
 
 
-def _synthetic(spec: Spec, info: ModelInfo) -> LayoutMemoryModel:
+def _synthetic(spec: Spec, info: ModelInfo, home: PoolId) -> LayoutMemoryModel:
     table = synthetic_table(
         info.geometry,
         max_rows=spec.limits.max_active,
         max_positions=info.context_tokens,
         other_groups_bytes=512 * MIB,
     )
-    return LayoutMemoryModel(info.geometry, table)
+    return layout_model(info, table, home)
 
 
-def _measured(spec: Spec, info: ModelInfo) -> LayoutMemoryModel:
+def _measured(spec: Spec, info: ModelInfo, home: PoolId) -> LayoutMemoryModel:
     if spec.calibration is None:
         raise SetupError("measure the memory of this model first")
-    return LayoutMemoryModel(info.geometry, spec.calibration)
+    return layout_model(info, spec.calibration, home)
 
 
-MEMORY_MODELS: Mapping[str, Callable[[Spec, ModelInfo], LayoutMemoryModel]] = {
+MEMORY_MODELS: Mapping[str, Callable[[Spec, ModelInfo, PoolId], LayoutMemoryModel]] = {
     FAKE: _synthetic,
     "mlx": _measured,
+    "llamacpp": _measured,
 }
 """Every target with a memory budget takes its prices from here, so all use the same table."""
 PRICED = ("fifo", "engine")
@@ -108,7 +110,7 @@ def _priced(spec: Spec, build: Callable[..., Target]) -> Target:
         backend,
         model,
         budgets(spec, backend),
-        lambda info: memory(spec, info),
+        lambda info: memory(spec, info, home_pool(backend)),
         spec.limits,
         not spec.simulated,
     )

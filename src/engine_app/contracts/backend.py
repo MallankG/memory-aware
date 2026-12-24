@@ -153,6 +153,10 @@ class ModelBackend(Protocol):
 class Availability:
     ok: bool
     reason: str = ""
+    """Why it cannot run or, if it can, what limits it. Empty if all is well."""
+    device: str = ""
+    """The device a model would use, such as its name and total memory. The same at every start,
+    because measured memory only counts for this device. Empty if other facts name it."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -13,7 +13,6 @@ import os
 import sys
 import time
 from collections.abc import AsyncIterator
-from functools import partial
 from pathlib import Path
 
 if __name__ in ("__main__", "__mp_main__"):
@@ -137,7 +136,5 @@ if __name__ in ("__main__", "__mp_main__"):
     replace_machine()
 if __name__ == "__main__":
     if sys.argv[1:] == ["worker"]:
-        os._exit(
-            serve(partial(SharedPlatform, separate_gpu=GPU in os.environ), {BACKEND.name: BACKEND})
-        )
+        os._exit(serve(lambda: SharedPlatform, {BACKEND.name: BACKEND}))
     main()

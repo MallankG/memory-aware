@@ -159,5 +159,5 @@ def test_a_real_backend_without_measurements_is_refused() -> None:
     from bench.targets import MEMORY_MODELS
 
     with pytest.raises(SetupError, match="measure the memory"):
-        MEMORY_MODELS["mlx"](spec, info)
+        MEMORY_MODELS["mlx"](spec, info, UNIFIED)
     assert create(Spec("engine"))
