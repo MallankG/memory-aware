@@ -69,7 +69,7 @@ LEFT_OUT = (
 
 
 def provide_settings(app: FastAPI, settings: Settings) -> None:
-    """Called by the serve command. GatewayContext does not carry the settings.
+    """Called by the serve command, because GatewayContext does not carry the settings.
 
     Without this call the export says that the settings are not available.
     """
@@ -106,7 +106,7 @@ def build(
         "worker": {
             "state": known(WorkerState, context.worker.state),
             "restarts": restarts(context.worker),
-            "loaded_models": len(context.worker.models),
+            "models": len(context.worker.models),
         },
         "status": None if reading is None else _status(reading, now),
         "decisions": {
@@ -182,6 +182,11 @@ def _status(reading: Reading, now: float) -> dict[str, object]:
         "pressure_source": one_of(PRESSURE_SOURCES, report.pressure_source),
         "missing_sensors": sorted({one_of(SENSORS, name) for name in report.missing_sensors}),
         "pools": [_pool(pool, labels) for pool in report.pools[:MAX_ROWS]],
+        # Without the aliases. The order is that of the service.
+        "workers": [
+            {"state": known(WorkerState, item.state), "share": _sizes(item.share, labels)}
+            for item in report.workers[:MAX_ROWS]
+        ],
         "groups_total": len(report.groups),
         "groups": [_group(group, labels) for group in groups],
         "requests_total": len(report.requests),
@@ -198,6 +203,7 @@ def _pool(pool: PoolStatus, labels: Mapping[str, str]) -> dict[str, object]:
         "in_use": number(pool.in_use),
         "reserved": number(pool.reserved),
         "available": number(pool.available),
+        "projected_peak": number(pool.projected_peak),
     }
 
 

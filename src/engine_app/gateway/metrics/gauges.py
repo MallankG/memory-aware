@@ -16,6 +16,7 @@ from engine_app.gateway.metrics.labels import (
     SENSORS,
     every,
     known,
+    model_labels,
     number,
     one_of,
     pool_labels,
@@ -57,7 +58,14 @@ class _Once:
 
 def snapshot(worker: WorkerClient, reading: Reading | None, now: float) -> CollectorRegistry:
     families = [
-        _one_hot("engine_worker_state", "State of the worker.", "state", WorkerState, worker.state),
+        _one_hot(
+            "engine_worker_state",
+            "State of the worker, or the best state of several.",
+            "state",
+            WorkerState,
+            worker.state,
+        ),
+        _model_states(worker, reading),
         _plain(
             "engine_status_available",
             "1 if the worker gave a recent status. If 0, the gauges that need one are absent.",
@@ -76,6 +84,24 @@ def snapshot(worker: WorkerClient, reading: Reading | None, now: float) -> Colle
     registry = CollectorRegistry()
     registry.register(_Once(families))
     return registry
+
+
+def _model_states(worker: WorkerClient, reading: Reading | None) -> Metric:
+    """Which model has a problem. With several, only a recent report can tell."""
+    labels = model_labels(worker.models)
+    found: list[tuple[str, object]] = []
+    if reading is not None and reading.report.workers:
+        found = [(item.model, item.state) for item in reading.report.workers]
+    elif len(worker.models) == 1:
+        found = [(worker.models[0], worker.state)]
+    states = every(WorkerState)
+    counts: _Counts = {}
+    for alias, state in found:
+        model = labels.get(alias, OTHER)
+        for name in states:
+            counts.setdefault((model, name), 0)
+        counts[model, one_of(states, state)] += 1
+    return _family("engine_model_state", "Workers by model and state.", ("model", "state"), counts)
 
 
 def _from_report(report: StatusReport) -> list[Metric]:
@@ -154,6 +180,11 @@ def _pools(report: StatusReport) -> list[Metric]:
         family("used", "Measured use. Absent without a sensor.", of(lambda p: p.in_use)),
         family("reserved", "Cache promised to active requests.", of(lambda p: p.reserved)),
         family("available", "Free memory. Absent without a sensor.", of(lambda p: p.available)),
+        family(
+            "projected_peak",
+            "Highest use while the running requests finish. Absent if not known.",
+            of(lambda p: p.projected_peak),
+        ),
         _family(
             "engine_pool_waiting_peak_bytes",
             "Highest projected peak of the best plan for any waiting request.",

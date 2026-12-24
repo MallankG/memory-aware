@@ -1,15 +1,14 @@
 """Counts what happens to requests. Lives in the gateway, so a worker restart resets nothing.
 
 `observe(app)` connects it. No other package has to call anything:
-- the request registry is wrapped, because every request event passes through it once
+- `open` and `record` of the request registry are wrapped, because every event passes there
 - the handler that answers ApiError is wrapped, to count errors by code
 """
 
 from collections import OrderedDict, deque
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from inspect import isawaitable
-from typing import Any
 
 from fastapi import FastAPI, Request
 from prometheus_client import CollectorRegistry, Counter, Histogram
@@ -148,18 +147,21 @@ class Recorder:
         self, seen: _Tracked, name: str, record: RequestRecord, event: Finished | Failed
     ) -> None:
         del self._open[record.id]
+        # The registry decides how a request ended, also if the last event contradicts it.
+        completed = record.state is RequestState.COMPLETED
         outcome = known(RequestState, record.state)
-        reason = optional(ReasonCode, event.reason if isinstance(event, Failed) else None)
+        reason = NONE if completed else optional(ReasonCode, record.reason)
         self.ended.labels(name, outcome, reason).inc()
         if not seen.admitted:
             self._time(self.queue_wait, record.queued_at, record.ended_at, name, "ended")
         if isinstance(event, Finished):
             self._tokens(seen, name, event.usage.completion_tokens)
+        if completed:
             self._time(self.completion, record.received_at, record.ended_at, name)
             return
         self._decided(name, outcome, reason)
         if record.state is not RequestState.CANCELED:
-            code = known(ErrorCode, event.code)
+            code = known(ErrorCode, event.code) if isinstance(event, Failed) else NONE
             self.errors.append(Noted(self._clock.monotonic(), name, outcome, reason, code))
 
     def api_error(self, error: ApiError) -> None:
@@ -181,32 +183,26 @@ class Recorder:
             timer.labels(*labels).observe(amount(end - start))
 
 
-class MeteredRegistry:
-    """The real registry, with every event also shown to the recorder."""
+def _listen(registry: RequestRegistry, recorder: Recorder) -> None:
+    """Show every new request and event of this registry to the recorder.
 
-    def __init__(self, inner: RequestRegistry, recorder: Recorder) -> None:
-        self._inner = inner
-        self._recorder = recorder
+    The registry stays the same object. Parts that got it before the app was built are then
+    counted too, and the operator routes still recognize it by its type.
+    """
+    inner_open, inner_record = registry.open, registry.record
 
-    def open(self, principal: Principal, public_id: str | None, model: str) -> RequestRecord:
-        record = self._inner.open(principal, public_id, model)
-        self._recorder.opened(record)
+    def open(principal: Principal, public_id: str | None, model: str) -> RequestRecord:
+        record = inner_open(principal, public_id, model)
+        recorder.opened(record)
         return record
 
-    def record(self, request_id: str, event: RequestEvent) -> RequestRecord:
-        record = self._inner.record(request_id, event)
-        self._recorder.event(record, event)
-        return record
+    def record(request_id: str, event: RequestEvent) -> RequestRecord:
+        after = inner_record(request_id, event)
+        recorder.event(after, event)
+        return after
 
-    def find(self, principal: Principal, any_id: str) -> RequestRecord:
-        return self._inner.find(principal, any_id)
-
-    def list(self, principal: Principal) -> Sequence[RequestRecord]:
-        return self._inner.list(principal)
-
-    def __getattr__(self, name: str) -> Any:
-        # The real registry may offer more than the contract to its own package.
-        return getattr(self._inner, name)
+    registry.open = open  # type: ignore[method-assign]
+    registry.record = record  # type: ignore[method-assign]
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,8 +218,7 @@ def observe(app: FastAPI) -> Observer:
         return found
     context = app.state.context
     recorder = Recorder(context.clock)
-    # Routes read the context for each request, so they all get the metered registry.
-    app.state.context = replace(context, registry=MeteredRegistry(context.registry, recorder))
+    _listen(context.registry, recorder)
     _count_api_errors(app, recorder)
     app.state.observer = observer = Observer(recorder, StatusSource(context.worker, context.clock))
     return observer

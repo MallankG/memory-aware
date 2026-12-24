@@ -187,8 +187,10 @@ async def test_ops_03_seeded_secrets_never_appear(monkeypatch: pytest.MonkeyPatc
             bodies[path], heads[path] = response.text, str(response.headers)
 
     assert len(secret.made) >= 45
+    # The configured alias is a label. Every client can read it in GET /v1/models.
+    allowed = {"/metrics": ["alias"], "/api/diagnostics": []}
     for path, body in bodies.items():
-        assert secret.leaks(body + heads[path]) == [], path
+        assert secret.leaks(body + heads[path]) == allowed[path], path
     # The seeded traffic really is behind these outputs.
     assert 'outcome="rejected"' in bodies["/metrics"]
     export = json.loads(bodies["/api/diagnostics"])
@@ -221,7 +223,7 @@ async def test_the_export_says_what_an_operator_needs() -> None:
     assert shown["limits"]["max_active"] == 8
     assert shown["queue_timeout_s"]["normal"] == 120
     assert export["settings"]["port"] == 9000
-    assert export["worker"] == {"state": "ready", "restarts": 0, "loaded_models": 1}
+    assert export["worker"] == {"state": "ready", "restarts": 0, "models": 1}
     (pool,) = export["status"]["pools"]
     assert pool["pool"] == "unified" and pool["budget"] == 8192 * 1024**2
     recent = export["decisions"]["recent"]

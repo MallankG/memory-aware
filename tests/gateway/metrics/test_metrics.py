@@ -4,10 +4,12 @@ from dataclasses import replace
 from typing import Any, cast
 
 import pytest
-from gateway.metrics.scenario import Service, parse, reports, value
+from gateway.metrics.scenario import MODEL, ScriptedWorker, Service, parse, reports, value
 from hypothesis import given, settings
+from prometheus_client import generate_latest
 
 from engine_app.contracts.enums import (
+    FinishReason,
     PressureLevel,
     ReasonCode,
     RequestState,
@@ -18,10 +20,21 @@ from engine_app.contracts.errors import ApiError, ErrorCode
 from engine_app.contracts.gateway import Principal
 from engine_app.contracts.messages import Admitted, Delta, Failed, Finished, Queued, Submit
 from engine_app.contracts.requests import Usage
-from engine_app.contracts.status import GroupStatus, PoolStatus, RequestStatus, StatusReport
+from engine_app.contracts.status import (
+    GroupStatus,
+    PoolStatus,
+    RequestStatus,
+    StatusReport,
+    WorkerStatus,
+)
+from engine_app.gateway.factory import create_app
+from engine_app.gateway.fake import FakeRegistry, fake_context
 from engine_app.gateway.metrics.gauges import snapshot
-from engine_app.gateway.metrics.recorder import MAX_TRACKED, observe
+from engine_app.gateway.metrics.labels import MAX_MODELS
+from engine_app.gateway.metrics.recorder import MAX_TRACKED, Recorder, observe
 from engine_app.gateway.metrics.status import MAX_AGE_S, Reading, StatusSource
+from engine_app.gateway.operator.registry import Registry
+from engine_app.platforms.fake.clock import FakeClock
 from engine_app.worker.fake import Script
 
 NORMAL = Principal("chat", ServiceClass.NORMAL)
@@ -85,7 +98,7 @@ async def test_unknown_values_share_one_label_value() -> None:
             Admitted.model_construct(request_id=record.id, prompt_tokens=1, reason=odd),
             Failed.model_construct(request_id=record.id, code=odd, message=text, reason=odd),
         ):
-            recorder.event(replace(record, state=odd), event)
+            recorder.event(replace(record, state=odd, reason=odd), event)
         recorder.api_error(ApiError(odd, text))
         service.worker.shown_report = report(
             state=odd,
@@ -123,7 +136,7 @@ async def test_one_request_is_counted_with_its_times() -> None:
     registry.record(rid, Delta(request_id=rid, text="a", completion_tokens=3))
     registry.record(rid, Delta(request_id=rid, text="b", completion_tokens=5))
     await service.clock.advance(3)
-    done = Finished(request_id=rid, finish_reason=cast(Any, "stop"), usage=Usage(7, 6))
+    done = Finished(request_id=rid, finish_reason=FinishReason.STOP, usage=Usage(7, 6))
     registry.record(rid, done)
     late = Failed(request_id=rid, code=ErrorCode.ENGINE_ERROR, message="late")
     registry.record(rid, late)  # The first final event wins.
@@ -313,25 +326,70 @@ async def test_two_apps_do_not_share_counts() -> None:
     assert value(await two.scrape(), "engine_requests_received_total", class_="normal") == 0
 
 
-async def test_the_registry_is_wrapped_once_and_keeps_its_own_parts() -> None:
-    service = Service.create()
-    context = service.app.state.context
+async def test_the_registry_stays_the_same_object_and_is_counted_once() -> None:
+    clock = FakeClock()
+    context = fake_context(clock, MODEL)
+    app = create_app(context)
+    service = Service(app, clock, cast(Any, context.worker))
     assert observe(service.app) is observe(service.app)
     assert service.app.state.context is context
     rid = await service.chat(NORMAL)
     assert [r.id for r in context.registry.list(NORMAL)] == [rid]
     assert context.registry.find(NORMAL, rid).id == rid
-    assert context.registry._records  # More than the contract stays reachable.
+    assert type(context.registry) is FakeRegistry
+    found = await service.scrape()
+    assert value(found, "engine_requests_received_total", class_="normal") == 1
+
+
+async def test_an_unknown_projected_peak_is_absent_and_never_zero() -> None:
+    service = Service.create()
+    known, unknown = pool("a", projected_peak=70), pool("b", "host")
+    service.worker.shown_report = report(pools=(known, unknown))
+    found = await service.scrape()
+    assert value(found, "engine_pool_projected_peak_bytes", pool="device") == 70
+    assert value(found, "engine_pool_projected_peak_bytes", pool="host") is None
+
+
+async def test_the_state_of_each_model_is_shown_for_configured_aliases_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = Service.create()
+    one = await service.scrape()
+    assert value(one, "engine_model_state", model="coder", state="ready") == 1
+    models = [f"model-{number}" for number in range(MAX_MODELS + 3)]
+    monkeypatch.setattr(ScriptedWorker, "models", models)
+    states = [WorkerStatus(name, WorkerState.READY) for name in [*models, "typed by someone"]]
+    states[1] = WorkerStatus("model-1", WorkerState.FAILED)
+    service.worker.shown_report = report(workers=tuple(states))
+    await service.clock.advance(1)
+    found = await service.scrape()
+    assert value(found, "engine_model_state", model="model-1", state="failed") == 1
+    assert value(found, "engine_model_state", model="other", state="ready") == 4
+    shown = {dict(labels)["model"] for name, labels in found if name == "engine_model_state"}
+    assert shown == {*models[:MAX_MODELS], "other"}
+
+
+async def test_a_reply_without_a_start_counts_as_the_registry_ends_it() -> None:
+    service = Service.create()
+    clock = service.clock
+    recorder = Recorder(clock)
+    registry = Registry(clock)
+    record = registry.open(NORMAL, None, "coder")
+    recorder.opened(record)
+    done = Finished(request_id=record.id, finish_reason=FinishReason.STOP, usage=Usage(1, 1))
+    recorder.event(registry.record(record.id, done), done)
+    series = parse(generate_latest(recorder.registry).decode())
+    labels = {"class_": "normal", "outcome": "failed", "reason": "failed_worker"}
+    assert value(series, "engine_requests_ended_total", **labels) == 1
+    assert value(series, "engine_completion_seconds_count", class_="normal") == 0
 
 
 @settings(max_examples=150, deadline=None)
 @given(reports)
 def test_any_report_gives_valid_metrics(found: StatusReport) -> None:
-    from prometheus_client import generate_latest
-
     worker = Service.create().worker
     text = generate_latest(snapshot(worker, Reading(1.0, found), 2.0)).decode()
     series = parse(text)
-    # 4 numbered labels for each of 4 kinds, plus "other", for 7 values per pool.
-    assert len([k for k in series if k[0].startswith("engine_pool_")]) <= 17 * 7
+    # 4 numbered labels for each of 4 kinds, plus "other", for 8 values per pool.
+    assert len([k for k in series if k[0].startswith("engine_pool_")]) <= 17 * 8
     assert value(series, "engine_status_available") == 1

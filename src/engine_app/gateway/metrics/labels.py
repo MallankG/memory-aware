@@ -15,7 +15,9 @@ NONE = "none"
 
 POOL_KINDS = ("unified", "device", "host", "cells")
 POOLS_PER_KIND = 4
-SENSORS = ("available_memory", "process_memory", "pressure")
+SENSORS = ("available_memory", "process_memory", "pressure", "worker_status")
+"""The last one means that one of several workers did not answer."""
+MAX_MODELS = 8
 PRESSURE_SOURCES = ("native", "estimated")
 
 _LARGEST = 2.0**63
@@ -56,6 +58,14 @@ def pool_labels(pools: Iterable[PoolStatus]) -> dict[str, str]:
         else:
             labels[pool.id] = kind if count == 1 else f"{kind}_{count}"
     return labels
+
+
+def model_labels(aliases: Iterable[str]) -> dict[str, str]:
+    """Aliases are safe only from this list: the models of the service, fixed at startup.
+
+    Never pass a name from a request. Clients already see the list in GET /v1/models.
+    """
+    return {alias: alias for alias in list(aliases)[:MAX_MODELS]}
 
 
 def number(value: object) -> int | float | None:

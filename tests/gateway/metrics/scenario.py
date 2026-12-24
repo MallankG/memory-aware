@@ -15,7 +15,13 @@ from engine_app.contracts.enums import PressureLevel, ReasonCode, ServiceClass, 
 from engine_app.contracts.gateway import Principal
 from engine_app.contracts.messages import Submit
 from engine_app.contracts.requests import ChatMessage, ModelRef
-from engine_app.contracts.status import GroupStatus, PoolStatus, RequestStatus, StatusReport
+from engine_app.contracts.status import (
+    GroupStatus,
+    PoolStatus,
+    RequestStatus,
+    StatusReport,
+    WorkerStatus,
+)
 from engine_app.gateway.factory import create_app
 from engine_app.gateway.fake import OPERATOR_KEY, FakeWorkerClient, fake_context
 from engine_app.platforms.fake.clock import FakeClock
@@ -154,6 +160,7 @@ reports: st.SearchStrategy[StatusReport] = st.builds(
             in_use=st.none() | _numbers,
             reserved=_numbers,
             available=st.none() | _numbers,
+            projected_peak=st.none() | _numbers,
         ),
         max_size=7,
     ).map(tuple),
@@ -185,5 +192,15 @@ reports: st.SearchStrategy[StatusReport] = st.builds(
             projected=_sizes,
         ),
         max_size=5,
+    ).map(tuple),
+    workers=st.lists(
+        st.builds(
+            WorkerStatus,
+            model=st.just("coder") | _text,
+            state=_word(WorkerState),
+            state_reason=_text,
+            share=_sizes,
+        ),
+        max_size=4,
     ).map(tuple),
 )
