@@ -162,7 +162,9 @@ def test_every_run_gets_the_same_pause(monkeypatch: pytest.MonkeyPatch) -> None:
     report = benchmark(
         BUILTIN["uniform"](0, 1.0), ["fifo"], FAKE, 3, progress=happened.append, pause_s=7
     )
-    assert [h for h in happened if h == 7] == [7, 7, 7]
+    # Waiting for a child process, such as git, also sleeps for a moment.
+    happened = [h for h in happened if h == 7 or isinstance(h, str)]
+    assert happened.count(7) == 3
     assert happened[:3] == ["pausing for 7 s", 7, "run 1 of 3: fifo"]
     assert report.environment.pause_s == 7
     assert "Pause before every run: 7 s" in markdown(report)
