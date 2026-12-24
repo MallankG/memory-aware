@@ -174,6 +174,8 @@ class WorkerLink:
     def detach(self) -> None:
         """The process has gone. It cannot answer any more, so end everything here."""
         self._send, self.ready, self._report = None, False, None
+        # Keep the reason if the worker could still give one.
+        self.show(WorkerState.FAILED, self._reason if self._state is WorkerState.FAILED else "")
         self._unsent.clear()
         self._tokenizing.clear()
         for request_id in list(self._streams):

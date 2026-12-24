@@ -86,8 +86,9 @@ class Supervisor:
         self._stopping = asyncio.Event()
         self._process: Process | None = None
         self._task: asyncio.Task[None] | None = None
-        self._started: asyncio.Future[str | None] | None = None
-        """None once a worker was ready, or the reason why none ever will be."""
+        self._settled = asyncio.Event()
+        """The first load has worked, or it never will."""
+        self._problem: str | None = None
         self._protocol_problem = ""
 
     @property
@@ -95,14 +96,13 @@ class Supervisor:
         return self._process.pid if self._process is not None else None
 
     def start(self) -> None:
-        self._started = asyncio.get_running_loop().create_future()
         self._task = asyncio.create_task(self._run(), name="supervisor")
 
     async def wait_started(self) -> None:
         """Until the model is ready for the first time. Raise WorkerFailed if it never will."""
-        assert self._started is not None
-        if (problem := await asyncio.shield(self._started)) is not None:
-            raise WorkerFailed(problem)
+        await self._settled.wait()
+        if self._problem is not None:
+            raise WorkerFailed(self._problem)
 
     async def stop(self, grace_s: float) -> None:
         """Let running work finish for `grace_s`, then end the process. Safe to call twice."""
@@ -150,8 +150,11 @@ class Supervisor:
             if end.lived_s >= timing.stable_s:
                 delay = timing.first_backoff_s
             if end.permanent or failed_loads >= timing.load_attempts:
-                reason = self._link.reason or self._protocol_problem
-                reason = reason or "The model process stops every time it starts."
+                reason = (
+                    self._link.reason
+                    or self._protocol_problem
+                    or "The model process stops every time it starts."
+                )
                 self._link.show(WorkerState.FAILED, reason)
                 _log.error("the worker is not started again: %s", reason)
                 return reason
@@ -227,8 +230,9 @@ class Supervisor:
         return await process.wait()
 
     def _settle(self, problem: str | None) -> None:
-        if self._started is not None and not self._started.done():
-            self._started.set_result(problem)
+        if not self._settled.is_set():
+            self._problem = problem
+            self._settled.set()
 
     # Watching
 

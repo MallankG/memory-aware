@@ -1,5 +1,6 @@
 """TEST ONLY. Plays the gateway at the other end of a worker's pipes."""
 
+import asyncio
 import os
 import queue
 import threading
@@ -25,13 +26,23 @@ def submit(request_id: str, tokens: int = 8, text: str = "hi there") -> m.Submit
     )
 
 
+async def eventually(done: Callable[[], bool]) -> None:
+    """Wait for something that another process causes."""
+    for _ in range(int(PATIENCE_S / 0.01)):
+        if done():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("it did not happen in time")
+
+
 class Peer:
     def __init__(self, to_worker: int, from_worker: int) -> None:
         self._to_worker = to_worker
         self._from_worker = from_worker
         self._incoming: queue.Queue[m.ToGateway | None] = queue.Queue()
         self.seen: list[m.ToGateway] = []
-        threading.Thread(target=self._read, daemon=True).start()
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
 
     def _read(self) -> None:
         reader = m.FrameReader()
@@ -39,6 +50,10 @@ class Peer:
             for body in reader.feed(data):
                 self._incoming.put(m.decode_for_gateway(body))
         self._incoming.put(None)
+
+    def finish(self) -> None:
+        """Call once the worker has ended and before its pipes are closed."""
+        self._reader.join(PATIENCE_S)
 
     def send(self, *messages: m.ToWorker) -> None:
         for message in messages:

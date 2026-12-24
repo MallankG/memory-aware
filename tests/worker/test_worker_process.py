@@ -20,7 +20,7 @@ type Start = Callable[..., tuple[subprocess.Popen[bytes], Peer]]
 
 @pytest.fixture
 def start() -> Iterator[Start]:
-    children: list[subprocess.Popen[bytes]] = []
+    children: list[tuple[subprocess.Popen[bytes], Peer]] = []
 
     def begin(*command: str) -> tuple[subprocess.Popen[bytes], Peer]:
         child = subprocess.Popen(
@@ -29,13 +29,14 @@ def start() -> Iterator[Start]:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        children.append(child)
         assert child.stdin is not None and child.stdout is not None
-        return child, Peer(child.stdin.fileno(), child.stdout.fileno())
+        children.append((child, Peer(child.stdin.fileno(), child.stdout.fileno())))
+        return children[-1]
 
     yield begin
-    for child in children:
+    for child, peer in children:
         child.kill()
+        peer.finish()
         with child:
             pass
 
