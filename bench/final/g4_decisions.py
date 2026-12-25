@@ -1,6 +1,6 @@
 """Gate G4, first part: how long a decision takes with 64 running and 1,000 waiting requests.
 
-It needs no model and takes minutes. The gate also needs the 24-hour run in g4_endurance.py.
+It needs no model and takes minutes. The gate also needs the 8-hour run in g4_endurance.py.
 """
 
 from dataclasses import asdict

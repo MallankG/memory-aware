@@ -160,12 +160,12 @@ def test_parts_for_other_systems_do_not_need_a_mac() -> None:
     assert check(linux, settings(None), ["g3_platforms", "g4_decisions"], quick=False) == []
 
 
-def test_the_24_hour_run_is_last_and_needs_a_clear_yes(
+def test_the_longest_run_is_last_and_needs_a_clear_yes(
     parts: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert list(command.COVERS)[-1] == "g4_endurance"
     assert command.main(["--out", str(parts), "g4_endurance"]) == 2
-    assert "more than 24 hours" in capsys.readouterr().err
+    assert "more than 8 hours" in capsys.readouterr().err
     assert not parts.exists()
 
 

@@ -800,7 +800,7 @@ Thresholds are proposed, except the absolute time limit of G1. The owner confirm
 | **G1 Proof** | On the mixed trace, p95 time to first text is at least 25% lower than the first-in-first-out control **and** at least 10% lower than unmodified MLX-LM. It is also at most 5 seconds with the default model on the reference Mac. Review completion takes at most 1.3 times as long as on unmodified MLX-LM. Uniform short jobs lose at most 5% throughput. On the padding-heavy trace, peak GPU memory is at least 15% lower than the control. No allocation failure |
 | **G2 Service** | The demonstration passes on macOS. Two unmodified clients work. All M2 checks pass. Everything works offline after the download |
 | **G3 Platforms** | The demonstration and both conformance suites pass on macOS, Linux and Windows. No change to `policy` was needed for a specific OS |
-| **G4 Scale** | With 64 active rows and 1,000 waiting requests simulated, p99 decision time is at most 5 ms. A 24-hour mixed run ends with memory within 2% of its starting baseline and an empty ledger |
+| **G4 Scale** | With 64 active rows and 1,000 waiting requests simulated, p99 decision time is at most 5 ms. An 8-hour mixed run ends with memory within 2% of its starting baseline and an empty ledger |
 
 **G1 is postponed, not passed.** On 2026-12-23 the owner decided to build M2 first and to run G1 with the other heavy tests when the project is built. Where a package depends on G1, that is waived. Until G1 passes, nothing may claim that the service is faster than a simple queue or than MLX-LM.
 

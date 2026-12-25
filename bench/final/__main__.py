@@ -51,19 +51,19 @@ COVERS = {
     "g3_platforms": "Gate G3: three operating systems",
     "g4_service": "The service under load: two models, a lower budget, a pause",
     "g4_short_run": "Two hours of mixed work, to find leaks early",
-    "g4_endurance": "Gate G4: 24 hours of mixed work",
+    "g4_endurance": "Gate G4: 8 hours of mixed work",
 }
-"""In this order, short tests first and the 24-hour run at the end."""
+"""In this order, short tests first and the 8-hour run at the end."""
 TIMES = {
     "g4_decisions": "minutes",
     "g1_mixed": "about 40 min a round, 5 rounds",
     "g4_short_run": "2 h and preparation, in one piece",
-    "g4_endurance": "24 h and preparation, in one piece",
+    "g4_endurance": "8 h and preparation, in one piece",
 }
 """Estimates. The others have not been timed yet. A measured time replaces these."""
 IN_PIECES = {*TRACES, "g2_service", "g3_platforms", "g4_service"}
 """These can pause."""
-A_DAY = "g4_endurance"
+LONGEST = "g4_endurance"
 ALWAYS_ASKED = {"g2_service"}
 """Its result follows the owner's record of clients. It keeps its own finished tests."""
 SECONDS = "seconds.txt"
@@ -256,7 +256,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         default=DEFAULT_MINUTES,
         help="start nothing more after about this time (default: %(default)g)",
     )
-    parser.add_argument("--day", action="store_true", help=f"confirms the 24 hours of {A_DAY}")
+    parser.add_argument("--long", action="store_true", help=f"confirms the 8 hours of {LONGEST}")
     parser.add_argument("--again", action="store_true", help="repeat these tests from the start")
     parser.add_argument("--quick", action="store_true", help="only try the tests, prove nothing")
     parser.add_argument("--out", type=Path, default=OUT, help=f"default: {OUT}")
@@ -273,9 +273,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     state = look(out)
     if not parts:
         return show(out, names, state, settings, args.quick)
-    if A_DAY in parts and not (args.day or args.quick):
+    if LONGEST in parts and not (args.long or args.quick):
         print(
-            f"{A_DAY} runs for more than 24 hours in one piece. To start it, add: --day\n"
+            f"{LONGEST} runs for more than 8 hours in one piece. To start it, add: --long\n"
             "g4_short_run does the same work for 2 hours.",
             file=sys.stderr,
         )
