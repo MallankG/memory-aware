@@ -28,12 +28,13 @@ Most steps change little: one row ends, one request comes, and all other prices 
 | Is the first decision included? | Yes, that of every engine. Decisions with nothing remembered are also reported alone. They are several times slower, and happen after a start or a price correction |
 | What about pauses of Python? | They are included |
 
-## What the 24-hour run measures
+## What the 8-hour run measures
 
-Memory is read from an idle service, after 10 minutes of mixed work and again after 24 hours. It is what the service reports as in use over all byte pools, plus the resident memory of its other processes. A short simulated warning first makes the worker give back buffers it only keeps for reuse. Without that, the result would depend on the size of the last request. The value before the warning is recorded too.
+Memory is read from an idle service, after 10 minutes of mixed work and again after 8 hours. It is what the service reports as in use over all byte pools, plus the resident memory of its other processes. A short simulated warning first makes the worker give back buffers it only keeps for reuse. Without that, the result would depend on the size of the last request. The value before the warning is recorded too.
 
 - "Within 2%" holds in both directions.
-- Workers are killed after 4, 8 and 12 hours, so the last one has to last 12 hours. Kills up to the end would hide slow growth.
+- One worker is killed after 2 hours and 40 minutes, so the next one has to last 5 hours and 20 minutes. Kills up to the end would hide slow growth.
+- **8 hours instead of 24.** The owner chose this on 2026-12-25, before any full run, so that it fits into one night. The limit of 2% did not change. The price: memory that grows so slowly that it stays below 2% in 8 hours is not found, although it might have shown in 24. So the result must be called an 8-hour run, never a 24-hour one.
 - Pressure is simulated. Taking real memory for hours could harm the computer.
 - Sleep, a clock jump, Ctrl-C or too little free memory ends the run. It then does not count and starts from zero.
 - Where llama.cpp has reserved more memory than its process has touched, small growth can stay hidden, because the service reports the larger of both. The resident memory of the workers is recorded for that reason. On macOS the reported value covers the whole process.

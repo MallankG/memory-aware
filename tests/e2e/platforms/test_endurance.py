@@ -1,4 +1,4 @@
-"""The 24-hour run of gate G4. Without the variables below it is a trial of some seconds.
+"""The 8-hour run of gate G4. Without the variables below it is a trial of some seconds.
 
 bench/final/g4_endurance.py starts the real run and judges it.
 """

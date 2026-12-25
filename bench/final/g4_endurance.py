@@ -1,4 +1,4 @@
-"""Gate G4, last part: 24 hours of mixed work, then memory and ledger as at the start.
+"""Gate G4, last part: 8 hours of mixed work, then memory and ledger as at the start.
 
 The run is one piece. If it is interrupted, if the computer sleeps or if the clock jumps, it does
 not count and starts again from zero. What counts as memory is explained in
@@ -21,9 +21,10 @@ from .tests import TestRun, run_tests
 
 NAME = "g4_endurance"
 TEST = "tests/e2e/platforms/test_endurance.py"
-DAY_S = 24 * 3600.0
+FULL_S = 8 * 3600.0
+"""The owner chose this on 2026-12-25, instead of 24 hours. See ADR 0023."""
 SHORT_S = 2 * 3600.0
-"""Of g4_short_run. It can find a fault, but the gate needs the whole day."""
+"""Of g4_short_run. It can find a fault, but the gate needs the whole time."""
 QUICK_S = 60.0
 MOST_CHANGE_PERCENT = 2.0
 """Gate G4: the memory at the end differs by no more than this from that at the start."""
@@ -33,7 +34,7 @@ KEPT = ("result.json", "progress.jsonl")
 
 
 def run(out: Path, *, quick: bool) -> PartResult:
-    return last(out, NAME, QUICK_S if quick else DAY_S, quick=quick)
+    return last(out, NAME, QUICK_S if quick else FULL_S, quick=quick)
 
 
 def last(out: Path, name: str, duration: float, *, quick: bool) -> PartResult:
@@ -98,7 +99,7 @@ def judge(
     reference: bool,
     *,
     name: str = NAME,
-    needed_s: float = DAY_S,
+    needed_s: float = FULL_S,
 ) -> PartResult:
     measurements: dict[str, object] = {
         "commit": commit,
@@ -141,8 +142,8 @@ def judge(
     if commit == UNKNOWN or commit.endswith("-dirty"):
         return result("not_tested", f"The code is not a clean commit, so this cannot count. {text}")
     done = f"{needed_s / 3600:g} hours of mixed work with {model}. {text}"
-    if needed_s < DAY_S:
-        done += f" The gate still needs {NAME}, the 24-hour run."
+    if needed_s < FULL_S:
+        done += f" The gate still needs {NAME}, the 8-hour run."
     return result("passed", done)
 
 

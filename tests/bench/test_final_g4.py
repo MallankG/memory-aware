@@ -114,7 +114,7 @@ def test_pieces_stop_when_the_time_is_over_and_go_on_later(
 def found(**changes: Any) -> dict[str, Any]:
     return {
         "problem": "",
-        "lasted_s": g4_endurance.DAY_S + 1,
+        "lasted_s": g4_endurance.FULL_S + 1,
         "before": {"total": 1000},
         "after": {"total": 1020},
         "ledger_empty": True,
@@ -134,19 +134,19 @@ def endurance(run: Any, tests: TestRun | None = None, **changes: Any) -> tuple[s
     return result.status, result.reason
 
 
-def test_g4_endurance_needs_a_whole_day_and_the_same_memory() -> None:
+def test_g4_endurance_needs_the_whole_time_and_the_same_memory() -> None:
     assert endurance(found())[0] == "passed"
     assert endurance(found(after={"total": 1021}))[0] == "failed"
     assert endurance(found(after={"total": 979}))[0] == "failed", "within means in both directions"
     assert endurance(found(ledger_empty=False))[0] == "failed"
-    assert endurance(found(lasted_s=g4_endurance.DAY_S - 1))[0] == "not_tested"
+    assert endurance(found(lasted_s=g4_endurance.FULL_S - 1))[0] == "not_tested"
     assert endurance(found(), model=None)[0] == "not_tested"
     assert endurance(found(), reference=False)[0] == "not_tested"
     assert endurance(found(), commit=f"{COMMIT}-dirty")[0] == "not_tested"
     assert endurance(found(), outcomes_of("failed", problem="1 tests failed."))[0] == "failed"
 
 
-def test_g4_the_short_run_can_pass_but_names_the_24_hours() -> None:
+def test_g4_the_short_run_can_pass_but_names_the_full_one() -> None:
     short: dict[str, Any] = {"name": "g4_short_run", "needed_s": g4_endurance.SHORT_S}
     lasted = found(lasted_s=g4_endurance.SHORT_S + 1)
     status, reason = endurance(lasted, **short)
@@ -155,7 +155,7 @@ def test_g4_the_short_run_can_pass_but_names_the_24_hours() -> None:
     assert endurance(leak, **short)[0] == "failed"
     assert endurance(found(lasted_s=60), **short)[0] == "not_tested"
     assert endurance(found(lasted_s=61), name="g4_endurance", needed_s=60.0)[0] == "not_tested"
-    assert endurance(lasted)[0] == "not_tested", "two hours are no day"
+    assert endurance(lasted)[0] == "not_tested", "two hours are not enough"
 
 
 def test_g4_endurance_says_why_a_run_does_not_count() -> None:
@@ -207,9 +207,9 @@ def test_g4_sleep_and_clock_jumps_end_the_run(steady: float, wall: float, proble
     clocks.check()
 
 
-def test_g4_the_last_worker_lasts_for_half_of_the_day() -> None:
-    day = Plan.of(g4_endurance.DAY_S)
-    assert day.duration == g4_endurance.DAY_S and day.progress <= 60
-    assert day.kills() == [4 * 3600.0, 8 * 3600.0, 12 * 3600.0]
+def test_g4_the_last_worker_lasts_for_half_of_the_run() -> None:
+    full = Plan.of(g4_endurance.FULL_S)
+    assert full.duration == g4_endurance.FULL_S and full.progress <= 60
+    assert full.kills() == [g4_endurance.FULL_S / 3]
     trial = Plan.of(30)
     assert len(trial.kills()) == 1 and trial.warning[0] < 30 and trial.critical[0] < 30

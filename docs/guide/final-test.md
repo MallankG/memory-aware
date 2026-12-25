@@ -37,11 +37,13 @@ The command checks all this itself. It says what to fix and starts nothing until
 | `g3_platforms` | Gate G3: the demonstration on each system. The gate also needs a Linux and a Windows computer with an NVIDIA GPU | Not timed yet. Can pause |
 | `g4_service` | Two models with one budget, a lower budget during a review, a paused reply, and a scrape every second. No gate needs it | Not timed yet. Can pause |
 | `g4_short_run` | Two hours of mixed work. It finds a leak early, but it does not close gate G4 | 2 hours and preparation, in one piece |
-| `g4_endurance` | Last part of gate G4: 24 hours of mixed work end with the memory of the start, within 2%, and an empty ledger | 24 hours and preparation, in one piece. Starts only with `--day` |
+| `g4_endurance` | Last part of gate G4: 8 hours of mixed work end with the memory of the start, within 2%, and an empty ledger | 8 hours and preparation, in one piece. Starts only with `--long` |
 
 Gate G1 passes only if all three of its tests pass. The first test that needs the model also measures its memory, which can take half an hour. The result is kept for the others.
 
 The times are estimates. After a test has run, the list shows the time it really took.
+
+`g4_endurance` fits into one night. Leave the Mac on power with the lid open.
 
 ## Progress
 
@@ -80,7 +82,7 @@ Results of the version with one large test are used again. `g1_proof` became the
 | --- | --- |
 | `--minutes N` | Start nothing more after about this time. The default is 60 |
 | `--again` | Repeat the named tests from the start. Leave it out when you continue |
-| `--day` | Confirms the 24 hours of `g4_endurance` |
+| `--long` | Confirms the 8 hours of `g4_endurance` |
 | `--quick` | Only tries the named tests. It proves nothing, and its report is in a folder of its own |
 | `--out FOLDER` | Another folder |
 

@@ -1,4 +1,4 @@
-"""Two hours of the mixed work of g4_endurance, to find a leak without waiting for a day."""
+"""Two hours of the mixed work of g4_endurance, to find a leak without waiting for a night."""
 
 from pathlib import Path
 
