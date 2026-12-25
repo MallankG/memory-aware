@@ -46,7 +46,7 @@ COVERS = {
     "pressure": "Pressure, overload and recovery",
     "g1_padding": "Gate G1: peak memory of prompts with different lengths",
     "g1_uniform": "Gate G1: speed with many equal jobs",
-    "g1_mixed": "Gate G1: waiting times beside a long review",
+    "g1_mixed": "Gate G1: waiting times beside reviews",
     "g2_service": "Gate G2: the service, its clients, recovery, offline use",
     "g3_platforms": "Gate G3: three operating systems",
     "g4_service": "The service under load: two models, a lower budget, a pause",
@@ -56,7 +56,7 @@ COVERS = {
 """In this order, short tests first and the 8-hour run at the end."""
 TIMES = {
     "g4_decisions": "minutes",
-    "g1_mixed": "about 40 min a round, 5 rounds",
+    "g1_mixed": "about 1 h 40 min a round, 5 rounds",
     "g4_short_run": "2 h and preparation, in one piece",
     "g4_endurance": "8 h and preparation, in one piece",
 }

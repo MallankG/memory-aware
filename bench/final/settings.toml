@@ -1,13 +1,14 @@
-# What the owner fixes before the first engine run of gate G1. Commit every change.
-# The reasons are in docs/adr/0010-g1-decision.md. "The gap conflict" in
-# bench/results/m1/README.md says how to choose the gap.
+# What the owner fixes before the engine runs of gate G1. Commit every change.
+# The reasons are in docs/adr/0010-g1-decision.md.
 
 [g1]
-# Mean seconds between two questions of the mixed trace. Chosen by the owner on 2026-12-24.
-gap_s = 6.0
+# Mean seconds between two questions of the mixed trace. The owner approved it on 2026-12-25 with
+# the new trace, after the first result failed. It was 6 seconds before.
+gap_s = 15.0
 # Used as proposed.
 pairs = 5
-pause_s = 120.0
+# It was 120 seconds. The first result drifted by more than 10%.
+pause_s = 180.0
 # Confirmed by the owner before any result.
 first_text_limit_s = 5.0
 limit_confirmed_at = 2026-12-23T22:48:00Z

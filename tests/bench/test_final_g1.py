@@ -26,7 +26,7 @@ from bench.final.speed import (
     overall,
     prove,
 )
-from bench.gate import Criterion, G1Options, Verdict, evaluate_g1
+from bench.gate import MIXED, Criterion, G1Options, Verdict, evaluate_g1
 from bench.journal import Entry
 from bench.metrics import RunResult
 from bench.report import Report
@@ -59,7 +59,7 @@ def simulated(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def short(name: str, seed: int, gap_s: float) -> Trace:
     trace = BUILTIN[name](seed, gap_s)
-    if name == "mixed":  # The questions wait for the review.
+    if name == MIXED:  # The questions wait for the review.
         (review,) = [r for r in trace.requests if r.id == "review"]
         return replace(trace, requests=(review, trace.requests[-1]))
     return replace(trace, requests=trace.requests[-2:])
@@ -224,7 +224,9 @@ def test_only_outside_reasons_stop_a_round() -> None:
     assert "battery" in check_entry(replace(entry(), after=battery))
     assert "power mode" in check_entry(replace(entry(), after=low))
     for outcome, error in (("expired", ""), ("finished", "process died")):
-        assert "longer gap" in check_entry(entry("fifo", 0, outcome, error)), "no engine run yet"
+        assert "one allowed change" in check_entry(entry("fifo", 0, outcome, error)), (
+            "no engine run yet"
+        )
         assert check_entry(entry("fifo", 1, outcome, error)) == ""
         assert check_entry(entry("engine", 0, outcome, error)) == "", "a bad run is a result"
 
@@ -233,7 +235,7 @@ def test_the_committed_settings_keep_the_rules_of_the_gate(tmp_path: Path) -> No
     g1 = load_settings().g1
     assert g1.pairs >= 5 and g1.first_text_limit_s == 5.0
     assert g1.limit_confirmed_at == datetime(2026, 12, 23, 22, 48, tzinfo=UTC)
-    assert len(BUILTIN["mixed"](0, 1.0).requests) == 101
+    assert (g1.gap_s, g1.pause_s) == (15.0, 180.0), "approved with the trace"
     text = "[g1]\npause_s = 1\nfirst_text_limit_s = 5\nlimit_confirmed_at = 2000-01-01T00:00:00Z\n"
     for wrong in ("pairs = 4\n", "pairs = 5\ngap_s = 0\n", "pairs = 5\nspeed = 1\n", ""):
         file = tmp_path / "settings.toml"

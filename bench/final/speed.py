@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ..builtin import BUILTIN
 from ..compare import drift
-from ..gate import Criterion, G1Options, Verdict, evaluate_g1
+from ..gate import MIXED, Criterion, G1Options, Verdict, evaluate_g1
 from ..journal import Entry, Journal, Stopped
 from ..report import Report, load, write
 from ..runner import benchmark
@@ -29,10 +29,10 @@ from .settings import G1Settings, load_settings
 BASELINES = ("mlx_lm", "fifo")
 TARGETS = (*BASELINES, "engine")
 """The first one also provides the arrival times."""
-TRACES = {"g1_mixed": "mixed", "g1_uniform": "uniform", "g1_padding": "padding-heavy"}
+TRACES = {"g1_mixed": MIXED, "g1_uniform": "uniform", "g1_padding": "padding-heavy"}
 """Each part has one trace. Gate G1 needs all three parts."""
 CRITERIA = {
-    "mixed": (
+    MIXED: (
         "first text, against control",
         "first text, against MLX-LM",
         "first text, absolute",
@@ -268,8 +268,8 @@ def check_entry(entry: Entry) -> str:
     if lost and result.run == 0 and result.target in BASELINES:
         return (
             f"{result.target} did not finish every request, so nothing can be compared. The engine "
-            "has not run on this trace. If the trace is mixed, choose a longer gap in "
-            "bench/final/settings.toml, record it in docs/adr/0010-g1-decision.md and commit both."
+            "has not run on this trace. Do not change the settings. Record this in "
+            "docs/adr/0010-g1-decision.md: the one allowed change is used up."
         )
     return ""
 

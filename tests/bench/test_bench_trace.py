@@ -36,6 +36,18 @@ def test_mixed_has_the_promised_sizes() -> None:
     assert {(q.prompt_tokens, q.max_output_tokens) for q in questions} == {(512, 64)}
 
 
+def test_reviews_arrive_every_minute_until_the_last_question() -> None:
+    trace = BUILTIN["mixed-reviews"](0, 15.0)
+    reviews = [r for r in trace.requests if r.service_class is ServiceClass.BACKGROUND]
+    questions = [r for r in trace.requests if r.service_class is ServiceClass.INTERACTIVE]
+    assert {(r.prompt_tokens, r.max_output_tokens) for r in reviews} == {(4096, 256)}
+    assert {(q.prompt_tokens, q.max_output_tokens) for q in questions} == {(256, 64)}
+    assert len(questions) == 100 and len(reviews) + 100 == len(trace.requests)
+    assert [r.at_s for r in reviews] == [60.0 * i for i in range(len(reviews))]
+    last = max(q.after.delay_s for q in questions if q.after)
+    assert reviews[-1].at_s is not None and 0 <= last - reviews[-1].at_s < 60
+
+
 def test_resolve_writes_fixed_times_once() -> None:
     probed: list[Trace] = []
 

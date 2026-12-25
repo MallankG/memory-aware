@@ -802,7 +802,11 @@ Thresholds are proposed, except the absolute time limit of G1. The owner confirm
 | **G3 Platforms** | The demonstration and both conformance suites pass on macOS, Linux and Windows. No change to `policy` was needed for a specific OS |
 | **G4 Scale** | With 64 active rows and 1,000 waiting requests simulated, p99 decision time is at most 5 ms. An 8-hour mixed run ends with memory within 2% of its starting baseline and an empty ledger |
 
-**G1 is postponed, not passed.** On 2026-12-23 the owner decided to build M2 first and to run G1 with the other heavy tests when the project is built. Where a package depends on G1, that is waived. Until G1 passes, nothing may claim that the service is faster than a simple queue or than MLX-LM.
+**G1 has not passed.** On 2026-12-23 the owner decided to build M2 first and to run G1 with the other heavy tests when the project is built. Where a package depends on G1, that is waived.
+
+**First result: failed on 2026-12-25.** The first text came 12.5% earlier than with the control, not 25%, and p95 was 16.6 seconds, not 5. Everything else passed. The owner approved the one allowed change: the mixed trace now has shorter questions, further apart, and a 4,096-token review every minute. The limits did not change. See `docs/adr/0010-g1-decision.md`.
+
+Until G1 passes, nothing may claim that the service is faster than a simple queue or than MLX-LM.
 
 **If G1 fails.** Find out whether policy, chunk size or the backend is the cause, and allow one round of changes. If it still fails, stop, or continue only as a decision-explanation tool with a rewritten goal. Do not start M2 on hope.
 

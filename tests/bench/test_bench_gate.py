@@ -9,7 +9,7 @@ import pytest
 
 from bench.builtin import BUILTIN
 from bench.environment import Condition, Machine
-from bench.gate import Criterion, G1Options, GateResult, Verdict, evaluate_g1, main
+from bench.gate import MIXED, Criterion, G1Options, GateResult, Verdict, evaluate_g1, main
 from bench.metrics import RunResult
 from bench.report import Environment, ModelFacts, Report, build, write
 from bench.runner import benchmark, order
@@ -67,7 +67,7 @@ def change_run(report: Report, index: int, run: RunResult) -> Report:
 
 @pytest.fixture(scope="module")
 def good() -> list[Report]:
-    return [make("mixed"), make("uniform"), make("padding-heavy")]
+    return [make(MIXED), make("uniform"), make("padding-heavy")]
 
 
 def find(result: GateResult, name: str) -> Criterion:
@@ -84,10 +84,10 @@ def test_passes(good: list[Report]) -> None:
 @pytest.mark.parametrize(
     ("bad", "name"),
     [
-        (make("mixed", engine_wait=0.95), "first text, against control"),
-        (make("mixed", engine_wait=0.95), "first text, against MLX-LM"),
-        (make("mixed", engine_wait=5.1), "first text, absolute"),
-        (make("mixed", engine_s=13.1), "review completion"),
+        (make(MIXED, engine_wait=0.95), "first text, against control"),
+        (make(MIXED, engine_wait=0.95), "first text, against MLX-LM"),
+        (make(MIXED, engine_wait=5.1), "first text, absolute"),
+        (make(MIXED, engine_s=13.1), "review completion"),
         (make("uniform", engine_s=10.6), "uniform throughput, against fifo"),
         (make("uniform", engine_s=10.6), "uniform throughput, against mlx_lm"),
     ],
@@ -119,10 +119,10 @@ def test_rejecting_requests_cannot_win(good: list[Report]) -> None:
     mixed = good[0]
     i = engine_index(mixed)
     run = mixed.runs[i]
-    first, second, *rest = run.requests
-    assert second.service_class is ServiceClass.INTERACTIVE
-    rejected = replace(second, outcome="rejected", first_text_s=second.scheduled_s)
-    cheating = change_run(mixed, i, replace(run, requests=(first, rejected, *rest)))
+    *others, last = run.requests
+    assert last.service_class is ServiceClass.INTERACTIVE
+    rejected = replace(last, outcome="rejected", first_text_s=last.scheduled_s)
+    cheating = change_run(mixed, i, replace(run, requests=(*others, rejected)))
     result = evaluate_g1([cheating, *good[1:]], OPTIONS)
     criterion = find(result, "first text, against control")
     assert criterion.verdict is Verdict.NOT_EVALUABLE
@@ -152,7 +152,7 @@ def test_not_evaluable_cases(good: list[Report]) -> None:
     fixed = sorted(mixed.runs, key=lambda r: (r.run, TARGETS.index(r.target)))
     cases = {
         "simulated": [simulated, uniform, padding],
-        "runs": [make("mixed", runs=4), uniform, padding],
+        "runs": [make(MIXED, runs=4), uniform, padding],
         "exactly one": [mixed, mixed, uniform, padding],
         "alternate": [replace(mixed, runs=tuple(fixed)), uniform, padding],
         "different models": [mixed, replace(uniform, model=ModelFacts("mlx", "x", "1")), padding],
@@ -173,10 +173,10 @@ def test_absolute_limit_needs_the_reference_machine(good: list[Report]) -> None:
 @pytest.mark.parametrize(
     ("name", "criterion", "key", "limit"),
     [
-        ("mixed", "first text, against control", "engine_wait", 0.9),
-        ("mixed", "first text, against MLX-LM", "engine_wait", 0.9),
-        ("mixed", "first text, absolute", "engine_wait", 5.0),
-        ("mixed", "review completion", "engine_s", 13.0),
+        (MIXED, "first text, against control", "engine_wait", 0.9),
+        (MIXED, "first text, against MLX-LM", "engine_wait", 0.9),
+        (MIXED, "first text, absolute", "engine_wait", 5.0),
+        (MIXED, "review completion", "engine_s", 13.0),
         ("uniform", "uniform throughput, against fifo", "engine_s", 10 / 0.95),
         ("uniform", "uniform throughput, against mlx_lm", "engine_s", 10 / 0.95),
     ],
@@ -251,7 +251,7 @@ def test_conditions_must_be_recorded(
 
 
 def test_a_dropped_pair_is_noticed(good: list[Report]) -> None:
-    six = make("mixed", runs=6)
+    six = make(MIXED, runs=6)
     dropped = replace(six, runs=tuple(r for r in six.runs if r.run != 0))
     result = evaluate_g1([dropped, *good[1:]], OPTIONS)
     for name in ("first text, against control", "first text, absolute", "no allocation failure"):
@@ -308,7 +308,7 @@ def test_the_command_refuses_simulated_reports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     paths = []
-    for name in ("mixed", "uniform", "padding-heavy"):
+    for name in (MIXED, "uniform", "padding-heavy"):
         report = benchmark(BUILTIN[name](0, 1.0), ["fifo"], Spec("fifo"), 1)
         paths.append(str(write(report, tmp_path)[0]))
     options = ["--candidate", "fifo", "--reference", "--limit-confirmed", "2000-01-01T00:00:00Z"]

@@ -134,9 +134,9 @@ def check(
     if SPEED.intersection(parts):
         need(
             settings.g1.gap_s is not None,
-            "The gap of the mixed trace has not been chosen. Read 'The gap conflict' in "
-            "bench/results/m1/README.md, set gap_s in bench/final/settings.toml, record it in "
-            "docs/adr/0010-g1-decision.md and commit both. The other tests do not need it",
+            "The gap of the mixed trace is missing. Set gap_s in "
+            "bench/final/settings.toml to the value in docs/adr/0010-g1-decision.md and commit "
+            "it. The other tests do not need it",
         )
         advise(
             is_reference(state.machine),
