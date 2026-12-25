@@ -111,11 +111,11 @@ From the 15 runs in the mixed report:
 - **Bursts cost more than expected.** All rows of a group read together, and MLX-LM gives out the first token of a prompt one step after it was read. In a burst, that step also reads a chunk of every other new question.
 - **The 5-second limit was out of reach with these settings.** If the Mac only read the questions, one after another at the speed of the speed check, p95 would still be 5.7 seconds. The settings were chosen without this check.
 
-During the review the engine was clearly better: the longest waits of the control, 31 to 35 seconds, belong to questions that arrived then.
+During the review the engine was clearly better: the longest wait in every run of the control, 33 to 35 seconds, belongs to a question that arrived then.
 
 ## The one allowed change
 
-**Proposal: change the mixed trace, not the engine.** The limits, the 100 questions, the 5 pairs, the pause and seed 0 stay as they are.
+**Proposal: change the mixed trace, not the engine.** The limits, the 100 questions, the 5 pairs and seed 0 stay as they are.
 
 | Setting | First run | Proposed |
 | --- | --- | --- |
@@ -123,6 +123,7 @@ During the review the engine was clearly better: the longest waits of the contro
 | Mean gap between questions | 6 seconds | 15 seconds |
 | Reviews | One, at the start | One every 60 seconds until the last question |
 | Review | 8,192 prompt and 256 reply tokens | 4,096 prompt and 256 reply tokens |
+| Pause before every run | 120 seconds | 180 seconds, because the drift was too high. 180 is a guess |
 | Review completion | The slowest background request | The same rule, now over all reviews |
 
 ### Simulation
@@ -134,12 +135,14 @@ With the arrival times of the first run it gives p95 values of 17.84 seconds for
 | Trace | Seeds | Engine, p95 | Engine / control | Slowest review, engine / MLX-LM | Lost requests |
 | --- | ---: | ---: | ---: | ---: | --- |
 | **Proposed** | 10 | 4.0 to 5.3 s, 7 of 10 at most 5 s | 0.47 to 0.58 | 0.42 to 0.82 | None |
-| Proposed, all steps 5% slower | 8 | 4.1 to 5.8 s, 6 of 8 at most 5 s | 0.44 to 0.59 | 0.29 to 0.91 | None |
+| Proposed, all steps 5% slower | 8 | 4.1 to 5.8 s, 6 of 8 at most 5.0 s after rounding | 0.44 to 0.59 | 0.29 to 0.91 | None |
 | Proposed, but a gap of 18 s | 10 | 2.8 to 5.2 s, 9 of 10 at most 5 s | 0.41 to 0.62 | 0.46 to 1.45 | None |
 | Proposed, but a gap of 12 s | 10 | 4.2 to 6.5 s | 0.46 to 0.70 | 0.30 to 0.99 | None |
 | 256-token questions, gap 15 s, 8,192-token review every 150 s | 7 | 4.4 to 6.2 s | 0.30 to 0.67 | 0.23 to 0.44 | Control, in 3 of 7 |
 | 512-token questions, gap 30 s, 8,192-token review every 120 s | 3 | 6.4 to 8.0 s | 0.56 to 0.64 | 0.34 to 0.77 | None |
 | Old trace, only a longer gap of 12, 18 or 24 s | 4 each | 5.4 to 8.1 s | 0.66 to 1.00, 11 of 12 above 0.75 | Not simulated | Not recorded |
+
+Other combinations with gaps of 10 to 30 seconds and a review every 90 to 150 seconds were also tried. They were worse for the engine, lost requests or took much longer.
 
 A lost request makes a comparison invalid. That rules out the 8,192-token reviews beside a control that needs over 30 seconds for some questions. The gap of 18 seconds has a review ratio of 1.45 with seed 0, above the limit of 1.3.
 
@@ -150,7 +153,7 @@ With seed 0 the proposal gives 4.1 seconds, 0.56 and 0.72. With 5% slower steps 
 - **The trace was chosen after a failure, with a simulation that includes the engine.** A pass is therefore weaker evidence than a pass of the first trace. Every report of a pass must say so and name the first result.
 - **The questions and reviews are easier.** A pass says nothing about 512-token questions within 5 seconds, or about 8,192-token reviews.
 - **The 5-second limit may still fail.** The simulation was 1 second too low for the engine in the first run.
-- **It takes longer.** One run lasts at least 30 minutes instead of 10. Five pairs are about 8 hours with pauses, and one round of three systems is about 1 hour 40 minutes. A round is the smallest piece that is kept, so a start with the usual limit of 60 minutes has to allow for that.
+- **It takes longer.** One run lasts at least 30 minutes instead of 10. Five pairs are about 8 hours with pauses, and one round of three systems is about 1 hour 40 minutes. A round is the smallest piece that is kept, so every start would run one round and go past the usual 60 minutes.
 
 ### Steps after approval
 
