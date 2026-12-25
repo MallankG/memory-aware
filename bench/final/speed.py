@@ -235,6 +235,7 @@ def adopt(out: Path, key: str) -> list[str]:
     if (calibration := old / "calibration.json").exists() and not (out / CALIBRATION).exists():
         (out / CALIBRATION).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(calibration, out / CALIBRATION)
+        shutil.copy2(old / "key.txt", (out / CALIBRATION).with_name("key.txt"))
     for part, trace in TRACES.items():
         folder, rounds = out / part, old / "rounds" / trace
         if folder.exists() or not rounds.exists():

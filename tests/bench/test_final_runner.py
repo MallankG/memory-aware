@@ -177,11 +177,12 @@ def test_without_a_name_nothing_starts(parts: Path, capsys: pytest.CaptureFixtur
     assert all(any(line.startswith(name) for line in lines) for name in command.part_names())
     parts.mkdir()
     command.main([*choice, "g7_good"])
+    (parts / "g7_good" / command.SECONDS).write_text("7200")
     capsys.readouterr()
     command.main(choice)
     lines = capsys.readouterr().out.splitlines()
     (good,) = [line for line in lines if line.startswith("g7_good")]
-    assert good.split()[1:] == ["took", "1", "min", "passed"]
+    assert good.split()[1:] == ["took", "2.0", "h", "passed"]
     assert (parts / "calls").read_text().split() == ["g7_good"]
 
 

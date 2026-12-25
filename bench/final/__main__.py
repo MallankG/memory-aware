@@ -67,6 +67,8 @@ A_DAY = "g4_endurance"
 ALWAYS_ASKED = {"g2_service"}
 """Its result follows the owner's record of clients. It keeps its own finished tests."""
 SECONDS = "seconds.txt"
+WORTH_NOTING_S = 10.0
+"""Judging finished measurements again is quicker, and says nothing about the test."""
 
 
 def part_names() -> list[str]:
@@ -180,9 +182,10 @@ def timed(file: Path) -> Iterator[None]:
     try:
         yield
     finally:
-        took = _seconds(file) + time.monotonic() - began
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(f"{took:.0f}\n", encoding="utf-8")
+        took = time.monotonic() - began
+        if took >= WORTH_NOTING_S:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"{_seconds(file) + took:.0f}\n", encoding="utf-8")
 
 
 def _seconds(file: Path) -> float:

@@ -10,6 +10,7 @@ from bench import runner
 from bench.builtin import BUILTIN
 from bench.environment import Condition
 from bench.final import sitting, speed
+from bench.final.__main__ import claim
 from bench.final.part import PartResult
 from bench.final.settings import G1Settings, load_settings
 from bench.final.sitting import Sitting
@@ -208,6 +209,7 @@ def test_measurements_from_before_the_split_are_used_again(
     assert not (tmp_path / "g1_uniform").exists()
     assert adopt(tmp_path, "commit facts") == ["g1_uniform"]
     assert adopt(tmp_path, "commit facts") == [], "only once"
+    claim(tmp_path, CALIBRATION.parts[0], "commit facts", again=False)
     assert (tmp_path / CALIBRATION).read_text() == "table"
     runs.clear()
     assert run(tmp_path, "g1_uniform").measurements["rounds_finished"] == "5 of 5"
