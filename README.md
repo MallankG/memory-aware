@@ -211,7 +211,7 @@ All start with `uv run`.
 | **G3:** all three systems, with a real model and NVIDIA GPUs | Open. No such computer has run it |
 | **G4:** decisions within 5 ms under heavy load, and a 24-hour run | Open. On a shared Linux machine, 99 of 100 decisions took at most 7.2 ms |
 
-A gate passes only with a measurement on real hardware. One command runs all of them on the reference Mac, and the [final test guide](docs/guide/final-test.md) explains it.
+A gate passes only with a measurement on real hardware. `uv run python -m bench.final` lists the tests for the reference Mac and starts them one by one. The [final test guide](docs/guide/final-test.md) explains it.
 
 There is no installer to download yet. [Packaging](docs/handoff/WP-24.md) says how to build one.
 

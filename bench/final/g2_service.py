@@ -1,26 +1,29 @@
 """Gate G2: the whole service with the real model, and the checks of its parts on this Mac.
 
-Two real clients belong to the gate, and only the owner can try them. Finished tests are kept, so
-a new record is judged at the next start without repeating them.
+Two real clients belong to the gate, and only the owner can try them. Each file of tests is a
+piece of its own. Finished ones are kept, so a new record is judged without repeating them.
 """
 
-from collections.abc import Callable
 from pathlib import Path
 
-from engine_app.contracts.codec import from_json, to_json
-
 from .clients import KINDS, Client, WrongRecord, read_clients, write_template
-from .part import PartResult, write_atomically
+from .part import PartResult
+from .progress import say
 from .real import MODEL, SERVICE_TESTS
-from .tests import TestRun, run_tests
+from .tests import ROOT, TestRun, run_tests
+from .units import keep, read, run_units
 
 NAME = "g2_service"
 PARTS = tuple(
     f"tests/{name}"
     for name in ("worker", "gateway", "config", "catalog", "cli", "ui", "platforms/common")
 )
-SERVICE = ("tests/e2e", "--ignore=tests/e2e/test_memory.py", "--ignore=tests/e2e/platforms")
-"""The memory part and gate G3 run the others."""
+SERVICE = {
+    file.stem.removeprefix("test_"): [f"tests/e2e/{file.name}"]
+    for file in sorted((ROOT / "tests" / "e2e").glob("test_*.py"))
+    if file.name != "test_memory.py"
+}
+"""One piece per file. The memory part and the gates G3 and G4 run the others."""
 QUICK = ("tests/e2e/test_demonstration.py", "-k", "demonstration_4")
 NEEDED = (
     "test_demonstration_1_2_3_and_6",
@@ -49,14 +52,16 @@ def run(out: Path, *, quick: bool) -> PartResult:
     write_template(out)
 
     def run_service() -> TestRun:
-        print(f"  the service with {MODEL}. Measuring its memory comes first", flush=True)
-        return run_tests(folder / "service", SERVICE, SERVICE_TESTS, SERVICE_S)
+        say(f"  the service with {MODEL}. Its memory is measured first if that is not known yet")
+        return run_units(folder / "service", SERVICE, SERVICE_TESTS, SERVICE_S, no_need_skipped)
 
     def run_parts() -> TestRun:
-        print("  the checks of the service parts", flush=True)
+        say("  the checks of the service parts")
         return run_tests(folder / "parts", PARTS)
 
-    service = keep(folder / "service.json", run_service, lambda tests: not not_run(tests))
+    # Before 2026-12-25 all pieces were one run, in this file.
+    whole = read(folder / "service.json")
+    service = whole if whole and (whole.problem or not not_run(whole)) else run_service()
     parts = keep(folder / "parts.json", run_parts)
     try:
         return judge(service, parts, read_clients(out))
@@ -64,21 +69,9 @@ def run(out: Path, *, quick: bool) -> PartResult:
         return judge(service, parts, {}, str(problem))
 
 
-def keep(
-    file: Path, run: Callable[[], TestRun], usable: Callable[[TestRun], bool] = lambda tests: True
-) -> TestRun:
-    """The saved tests, or new ones. An interrupted run is never saved, and a failed one stays
-    failed. The runner moves the folder away for other code, another machine or --again."""
-    try:
-        saved = from_json(TestRun, file.read_bytes())
-        if saved.problem or usable(saved):
-            print(f"  {file.stem}: finished tests are used again", flush=True)
-            return saved
-    except (OSError, ValueError):
-        pass
-    tests = run()
-    write_atomically(file, to_json(tests).decode())
-    return tests
+def no_need_skipped(tests: TestRun) -> bool:
+    """Whether nothing that the gate names was left out. Otherwise it may work now."""
+    return not any(r.name.startswith(NEEDED) for r in tests.named("skipped"))
 
 
 def not_run(service: TestRun) -> list[str]:

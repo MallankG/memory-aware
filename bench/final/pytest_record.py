@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 FILE = "ENGINE_FINAL_TEST_RECORD"
+NOW = ".now"
+"""Added to the name of that file."""
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
@@ -28,3 +30,19 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     }
     with Path(os.environ[FILE]).open("a", encoding="utf-8") as file:
         file.write(json.dumps(line) + "\n")
+
+
+# For the progress bar. The first line is the number of tests, then one name for every start.
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    _note(str(len(session.items)))
+
+
+def pytest_runtest_logstart(nodeid: str) -> None:
+    _note(nodeid)
+
+
+def _note(line: str) -> None:
+    with Path(os.environ[FILE] + NOW).open("a", encoding="utf-8") as file:
+        file.write(line + "\n")

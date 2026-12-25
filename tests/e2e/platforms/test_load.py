@@ -167,7 +167,8 @@ def test_ops_02_a_lower_budget_holds_during_a_long_review(
     service: Service = start(step_s=0.02)
     stream = service.stream(review, f"{words(8100, seed=1)} {LONG_TASK}", 256, id="review")
     service.wait_request(review, "review", "prefill", timeout_s=REPLY_S)
-    status = service.status(operator)
+    # The first report of the worker can come after a long step. Until then no pool is known.
+    status = service.wait_status(operator, lambda s: bool(s["pools"]), "a first report", REPLY_S)
     pool = next(p for p in status["pools"] if p["id"] in ("unified", "gpu:0"))
     # As low as the service itself says is safe now, and a little more for its next steps.
     lower = -(-pool["projected_peak"] // MIB) + 32

@@ -14,20 +14,22 @@ import subprocess
 import sys
 import traceback
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from engine_app import discovery
 from engine_app.catalog import CatalogError
 from engine_app.cli import wiring
-from engine_app.contracts.codec import from_json
+from engine_app.contracts.codec import from_json, to_json
 from engine_app.contracts.errors import ApiError
 from engine_app.contracts.platform import Platform
 from engine_app.platforms.common.system_clock import SystemClock
 
 from ..environment import UNKNOWN, code_version
-from . import pressure_marks
-from .part import PartResult, Status, save
+from . import pressure_marks, sitting
+from .part import PartResult, Status, save, write_atomically
+from .progress import say
 from .tests import ROOT, TestRun, run_tests
 
 NAME = "g3_platforms"
@@ -80,9 +82,9 @@ def run(out: Path, *, quick: bool) -> PartResult:
     folder.mkdir(parents=True, exist_ok=True)
     checks = []
     for name, gate, work in plan(system, folder, quick):
-        print(f"  {name}", flush=True)
-        checks.append(replace(_guarded(name, folder, work), gate=gate))
-        print(f"    {checks[-1].status}: {checks[-1].reason}", flush=True)
+        say(f"  {name}")
+        checks.append(replace(_kept(name, folder, work), gate=gate))
+        say(f"    {checks[-1].status}: {checks[-1].reason}")
     return judge(system, code_version(), checks, quick)
 
 
@@ -126,6 +128,19 @@ def plan(system: str, folder: Path, quick: bool) -> list[tuple[str, bool, Work]]
 
 def _tiny(backend: str) -> str:
     return f"tests/backends/{backend}/test_{backend}_conformance.py::TestTinyModel"
+
+
+def _kept(name: str, folder: Path, work: Work) -> Check:
+    """The saved check, or a new one. One that could not be tested may work now."""
+    file = folder / f"{name}-check.json"
+    with suppress(OSError, ValueError):
+        saved = from_json(Check, file.read_bytes())
+        if saved.status != "not_tested":
+            return saved
+    with sitting.current.piece():
+        check = _guarded(name, folder, work)
+    write_atomically(file, to_json(check).decode())
+    return check
 
 
 def _guarded(name: str, folder: Path, work: Work) -> Check:
@@ -187,7 +202,7 @@ def model_path(backend: str) -> Path:
     try:
         return catalog.resolve(MODEL, backend).path
     except ApiError:
-        print(f"    downloading {MODEL} for {backend}", flush=True)
+        say(f"    downloading {MODEL} for {backend}")
         return catalog.pull(MODEL, backend).path
 
 

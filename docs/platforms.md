@@ -141,7 +141,7 @@ It runs the six steps of PRD section 13 through real processes and HTTP, on the 
 On each of the three computers, with the same commit, after the installation above with `--extra mlx` added on macOS and Linux, and `--extra llamacpp` added on macOS:
 
 ```bash
-uv run --no-sync python -m bench.final --parts g3_platforms
+uv run --no-sync python -m bench.final g3_platforms
 ```
 
 Close other programs first. It downloads the model `coder-1.5b` if it is missing (1.1 GB, 0.9 GB for MLX).

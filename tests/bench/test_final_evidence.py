@@ -71,7 +71,7 @@ def test_memory_keeps_the_values(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str
 ) -> None:
     run = TestRun((record("test_mem"),), problem)
-    monkeypatch.setattr(memory, "run_tests", lambda *_: run)
+    monkeypatch.setattr(memory, "run_tests", lambda *_, **__: run)
     result = memory.run(tmp_path, quick=False)
     assert result.status == ("failed" if problem else "passed")
     assert result.measurements["peak"] == 3
@@ -81,6 +81,6 @@ def test_memory_keeps_the_values(
 def test_overload_on_the_simulated_model_is_judged_sound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    result, values = pressure.overload(tmp_path, Spec(""), gap_s=1.0)
+    result, values = pressure.overload(tmp_path, tmp_path / "calibration.json", Spec(""), gap_s=1.0)
     assert pressure.judge(result, 1.0) == []
     assert values["kind"] == "simulated" and values["peak_bytes"]

@@ -21,6 +21,7 @@ from engine_app.contracts.requests import ChatMessage, ModelRef
 
 from ..runner import in_child
 from .part import PartResult
+from .progress import clock, say
 from .real import installed_model
 from .tests import run_tests
 
@@ -55,8 +56,9 @@ class Difference:
 def run(out: Path, *, quick: bool) -> PartResult:
     folder, model = out / NAME, installed_model()
     prompts = PROMPTS[:2] if quick else PROMPTS
-    print("  comparing replies with unmodified MLX-LM", flush=True)
-    differences = in_child(compare, model, prompts, REPLY)
+    say("  comparing replies with unmodified MLX-LM")
+    with clock("comparing", None):
+        differences = in_child(compare, model, prompts, REPLY)
     measurements: dict[str, object] = {
         "prompts": len(prompts),
         "tokens_per_reply": REPLY,
@@ -70,7 +72,7 @@ def run(out: Path, *, quick: bool) -> PartResult:
     if quick:
         reason = f"Quick run: {len(prompts)} prompts, {len(unexplained)} unexplained differences."
         return PartResult(NAME, "not_tested", reason, measurements)
-    print("  the backend tests on the real model", flush=True)
+    say("  the backend tests on the real model")
     device = {"ENGINE_TEST_MLX_DEVICE": "gpu", "ENGINE_TEST_MLX_MODEL": str(model.path)}
     tests = run_tests(folder, ["tests/backends/mlx"], device)
     measurements |= tests.measurements()

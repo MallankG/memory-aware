@@ -8,10 +8,11 @@ import traceback
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from contextlib import suppress
+from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
+from itertools import count
 from pathlib import Path
 
 from engine_app import discovery
@@ -28,6 +29,9 @@ from .target import Recorder, Target, build_prompt, moments
 from .targets import PRICED, TARGETS, SetupError, Spec, budgets, create, create_backend
 from .timing import BenchClock, RealClock, VirtualClock
 from .trace import Trace, resolve
+
+CLEAR = "\r\x1b[K"
+"""Wipes a progress bar that the parent process has drawn on this line."""
 
 
 def replay(target: Target, trace: Trace, clock: BenchClock, name: str, run: int) -> RunResult:
@@ -115,6 +119,8 @@ def calibrate_here(spec: Spec, trace: Trace, file: Path | None = None) -> Calibr
         prompt = build_prompt(trace.requests[0], backend.tokenizer().render)
         warm_up(backend, prompt, limits.chunk_tokens)
         wanted = sizes(trace, limits, info, backend.capabilities().max_rows_per_group)
+        # Every size is measured with 1, 2, 4 ... rows. Known ones are skipped.
+        most, begun = sum((s.most_rows - 1).bit_length() + 1 for s in wanted), count(1)
         return calibrate(
             backend,
             info,
@@ -122,7 +128,12 @@ def calibrate_here(spec: Spec, trace: Trace, file: Path | None = None) -> Calibr
             wanted,
             limits.chunk_tokens,
             table,
-            progress=lambda message: print(message, file=sys.stderr, flush=True),
+            progress=lambda message: print(
+                f"{CLEAR if sys.stderr.isatty() else ''}    {message} "
+                f"({next(begun)} of at most {most})",
+                file=sys.stderr,
+                flush=True,
+            ),
             save=save,
         )
     finally:
@@ -170,12 +181,14 @@ def benchmark(
     pause_s: float = 0.0,
     calibration: Path | None = None,
     journal: Journal | None = None,
+    around: Callable[[int, str], AbstractContextManager[object]] = lambda run, name: nullcontext(),
 ) -> Report:
     """A real model is calibrated first, in its own process, if a target has a budget.
 
     `calibration` is a file that keeps the table, so later runs measure only what is missing.
     `pause_s` is a rest before every run, so that no system starts on a hotter machine.
     `journal` keeps finished rounds, so that calling this again continues.
+    `around` is entered in this process around every run and its rest, to show progress.
     """
     if not targets or len(set(targets)) != len(targets) or runs < 1:
         raise SetupError("needs at least one run and one or more different targets")
@@ -211,6 +224,10 @@ def benchmark(
         journal.prepare(Prepared(trace, spec.calibration))
 
     def attempt(run: int, name: str) -> Entry:
+        with around(run, name):
+            return timed(run, name)
+
+    def timed(run: int, name: str) -> Entry:
         if pause_s:
             progress(f"pausing for {pause_s:g} s")
             time.sleep(pause_s)

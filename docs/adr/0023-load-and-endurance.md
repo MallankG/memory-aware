@@ -46,9 +46,9 @@ Both walk through all running rows and hold up the next step. At the sizes of th
 
 The defaults stay at 8 rows, 3 groups and 32 waiting requests. Fast decisions alone do not justify more. To raise one, show on the reference Mac with the default model:
 
-1. Gate G4 has passed, both halves.
+1. Gate G4 has passed, `g4_decisions` and `g4_endurance`.
 2. The price table covers the new number of rows. Run `engine calibrate` with the new limits.
-3. `g1_proof` with the new limits is at least as good as with the old ones: first text of interactive requests, total speed and peak memory.
+3. Gate G1 (`g1_mixed`, `g1_uniform`, `g1_padding`) with the new limits is at least as good as with the old ones: first text of interactive requests, total speed and peak memory.
 4. `memory` and `pressure` pass with the new limits, and use stays inside the budget.
 
 Raise one limit at a time, and put both results into `bench/results/m4/`.
