@@ -37,6 +37,7 @@ from e2e.test_memory import highest, pools
 from e2e.test_several_models import Watch, all_ready
 
 from engine_app.contracts.memory import MIB
+from engine_app.gateway.controls.routes import LOWEST_BUDGET_MIB
 
 SECOND = os.environ.get("ENGINE_E2E_SECOND_MODEL") or (None if REAL_MODEL else OTHER_ALIAS)
 SCRAPE_S = 1.0
@@ -170,8 +171,9 @@ def test_ops_02_a_lower_budget_holds_during_a_long_review(
     # The first report of the worker can come after a long step. Until then no pool is known.
     status = service.wait_status(operator, lambda s: bool(s["pools"]), "a first report", REPLY_S)
     pool = next(p for p in status["pools"] if p["id"] in ("unified", "gpu:0"))
-    # As low as the service itself says is safe now, and a little more for its next steps.
-    lower = -(-pool["projected_peak"] // MIB) + 32
+    # As low as the service itself says is safe now, and a little more for its next steps. A tiny
+    # model needs less than the lowest budget that the service accepts.
+    lower = max(-(-pool["projected_peak"] // MIB) + 32, LOWEST_BUDGET_MIB)
     old = pool["budget"] // MIB
     if lower >= old:
         pytest.skip("the review needs the whole budget of this computer, so nothing can be lowered")
