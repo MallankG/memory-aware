@@ -144,7 +144,7 @@ def test_each_problem_says_what_to_do(state: State, text: str, in_quick_too: boo
 
 def test_the_gap_is_only_needed_for_g1() -> None:
     (finding,) = check(READY, settings(None), ALL, quick=False)
-    assert finding.blocks and "set gap_s" in finding.text
+    assert finding.blocks and "Set gap_s" in finding.text
     assert check(READY, settings(None), ["memory"], quick=False) == []
 
 

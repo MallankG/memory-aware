@@ -60,20 +60,22 @@ class G1Options:
     min_interactive: int = 100
 
 
+MIXED = "mixed-reviews"
+"""It replaced the trace `mixed` after the first result, see docs/adr/0010-g1-decision.md."""
 _TTFT = "ttft_p95_s.interactive"
 
 
 def evaluate_g1(reports: Sequence[Report], options: G1Options | None = None) -> GateResult:
     o = options or G1Options()
     criteria = [
-        _ratio(reports, o, "first text, against control", "mixed", o.control, _TTFT, "<=", 0.75),
-        _ratio(reports, o, "first text, against MLX-LM", "mixed", o.unmodified, _TTFT, "<=", 0.90),
+        _ratio(reports, o, "first text, against control", MIXED, o.control, _TTFT, "<=", 0.75),
+        _ratio(reports, o, "first text, against MLX-LM", MIXED, o.unmodified, _TTFT, "<=", 0.90),
         _absolute(reports, o),
         _ratio(
             reports,
             o,
             "review completion",
-            "mixed",
+            MIXED,
             o.unmodified,
             "completion_s.background",
             "<=",
@@ -117,7 +119,7 @@ def _find(
             return f"{target} has {len(numbers)} runs on {trace}, needs {o.min_runs}"
         if numbers != list(range(len(numbers))):
             return f"a run of {target} on {trace} is missing or used twice"
-    if trace == "mixed":
+    if trace == MIXED:
         questions = sum(r.service_class == "interactive" for r in report.trace.requests)
         if questions < o.min_interactive:
             return f"the trace has {questions} interactive requests, needs {o.min_interactive}"
@@ -203,7 +205,7 @@ def _absolute(reports: Sequence[Report], o: G1Options) -> Criterion:
         return _skip(name, "needs the default model on the reference Mac")
     if o.limit_confirmed_at is None:
         return _skip(name, "the owner has not confirmed the limit")
-    report = _find(reports, "mixed", (o.candidate,), o)
+    report = _find(reports, MIXED, (o.candidate,), o)
     if isinstance(report, str):
         return _skip(name, report)
     machine = report.environment.machine
@@ -246,7 +248,7 @@ def _allocations(reports: Sequence[Report], o: G1Options) -> Criterion:
     )
     if count:
         return Criterion(name, Verdict.FAIL, f"{count} allocation failures", count, 0)
-    for trace in ("mixed", "uniform", "padding-heavy"):
+    for trace in (MIXED, "uniform", "padding-heavy"):
         report = _find(reports, trace, (o.candidate,), o)
         if isinstance(report, str):
             return _skip(name, report)

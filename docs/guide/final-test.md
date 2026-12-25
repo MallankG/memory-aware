@@ -17,7 +17,7 @@ The report is `bench-results/final/final-report.md`, with all values in `final-r
 ## Before the first start
 
 1. Install the model: `uv run engine pull coder-7b`. For the test with two models, also `uv run engine pull coder-1.5b`.
-2. Repeat the speed check of [the G1 protocol](../../bench/results/m1/README.md) on mains power, but with `--out bench-results/speed-check`. Reports in another folder would count as a change of the code. The speed test asks one question every 6 seconds on average, as chosen in [ADR 0010](../adr/0010-g1-decision.md). If a question alone takes 6 seconds or more, first choose a longer time: set `gap_s` in `bench/final/settings.toml`, note it in the ADR, and commit both. This has to happen before the first engine run.
+2. Repeat the speed check of [the G1 protocol](../../bench/results/m1/README.md) on mains power, but with `--out bench-results/speed-check`. Reports in another folder would count as a change of the code. The settings of the speed tests are fixed in [ADR 0010](../adr/0010-g1-decision.md). Do not change them.
 3. Connect the Mac to power, turn off Low Power Mode, close other programs, and leave the lid open.
 
 The command checks all this itself. It says what to fix and starts nothing until it is fixed.
@@ -32,7 +32,7 @@ The command checks all this itself. It says what to fix and starts nothing until
 | `pressure` | Overload and simulated pressure on the real model, and the pressure signal of macOS | Not timed yet |
 | `g1_padding` | Gate G1: peak memory when long and short prompts share a group | Not timed yet. Can pause |
 | `g1_uniform` | Gate G1: total speed with many equal jobs | Not timed yet. Can pause |
-| `g1_mixed` | Gate G1: how long short questions wait beside a long review | About 40 minutes a round, 5 rounds. Can pause |
+| `g1_mixed` | Gate G1: how long short questions wait while a review arrives every minute | About 1 hour 40 minutes a round, 5 rounds. Can pause |
 | `g2_service` | Gate G2: the demonstration, the OpenAI Python client and curl, a killed worker, a lost pressure signal, privacy, no outside connections. It also needs [two real clients](#two-real-clients) that you try yourself | Not timed yet. Can pause |
 | `g3_platforms` | Gate G3: the demonstration on each system. The gate also needs a Linux and a Windows computer with an NVIDIA GPU | Not timed yet. Can pause |
 | `g4_service` | Two models with one budget, a lower budget during a review, a paused reply, and a scrape every second. No gate needs it | Not timed yet. Can pause |
@@ -76,7 +76,7 @@ A test starts no new piece when that would probably take the whole start past 60
 - If the Mac sleeps, loses power or changes its power mode during a round, the test stops. Start the command again for the rest.
 - `g4_short_run` and `g4_endurance` are one piece. After Ctrl-C, sleep or a change of the clock they start from zero, and the report says how many runs were interrupted.
 
-Results of the version with one large test are used again. `g1_proof` became the three tests of gate G1, and its folder stays as it was.
+Results from before the new speed trace of 2026-12-25 do not count any more, because the workloads and settings changed. They stay on disk, in `g1_proof` or in folders ending in `.old-1`. Keep them: they are the first result of gate G1.
 
 | Option | Effect |
 | --- | --- |

@@ -1,6 +1,6 @@
 # G1 run protocol
 
-How to produce and check the evidence for gate G1 (PRD section 13). There are no results here yet.
+How to produce and check the evidence for gate G1 (PRD section 13). The first result failed on 2026-12-25. Its trace was `mixed`, and [ADR 0010](../../../docs/adr/0010-g1-decision.md) has the numbers. The one allowed change replaced it with `mixed-reviews`: 100 questions of 256 tokens, 15 seconds apart on average, and a review of 4,096 tokens every 60 seconds.
 
 The reference Mac is a MacBook Air M4 with 16 GB. All three traces use the default 7B model and the automatic budget, which is 8,192 MiB on this Mac. The gate accepts only one model for all three traces, and each report names it.
 
@@ -69,11 +69,11 @@ If T alone is above 5 seconds, the absolute limit cannot be met. Stop and tell t
 
 ## 4. Choose the gap
 
-`--gap` is the mean time between questions in `mixed`. The default of 1 second may be far too short for this Mac. See [the conflict](#the-gap-conflict) below. The owner chose 6 seconds on 2026-12-24 and kept the trace.
+`--gap` is the mean time between questions in `mixed`. The default of 1 second may be far too short for this Mac. See [the conflict](#the-gap-conflict) below. The owner chose 6 seconds on 2026-12-24 and kept the trace. After the first result, the owner approved `mixed-reviews` with 15 seconds. Do not choose again: the one allowed change is used up.
 
 ## 5. Fix the settings
 
-Write the gap, the pause and the number of pairs in `docs/adr/0010-g1-decision.md`, and commit it. The pause lets the fanless Air cool down. It comes before every run of every system and is stored in the report. 120 seconds is a proposal, not a measured need.
+Write the gap, the pause and the number of pairs in `docs/adr/0010-g1-decision.md`, and commit it. The pause lets the fanless Air cool down. It comes before every run of every system and is stored in the report. It is 180 seconds now, because the first result drifted at 120. That is a guess, not a measured need.
 
 Run this in the same terminal and type the three numbers from the decision record. It works in the default shell of macOS.
 
@@ -84,12 +84,12 @@ read "GAP?Gap in seconds: "; read "RUNS?Pairs, at least 5: "; read "PAUSE?Pause 
 Then test the settings on the baselines only. This also measures how much temporary memory the model needs on this Mac, before any timed run. The control and the engine both plan with that table. How long it takes with the 7B model is not known yet. It uses up to the whole memory budget, so keep other applications closed.
 
 ```bash
-caffeinate -is uv run engine bench mixed --backend mlx --target mlx_lm --target fifo --model-path "$MODEL" --alias coder-7b --runs 1 --gap "${GAP:?}" --pause "${PAUSE:?}" --calibration bench/results/m1/raw/calibration.json --out bench/results/m1/raw/pilot
+caffeinate -is uv run engine bench mixed-reviews --backend mlx --target mlx_lm --target fifo --model-path "$MODEL" --alias coder-7b --runs 1 --gap "${GAP:?}" --pause "${PAUSE:?}" --calibration bench/results/m1/raw/calibration.json --out bench/results/m1/raw/pilot
 ```
 
 The table is kept in `calibration.json` and later commands add only the sizes that are missing. Do not edit it, and do not commit it before step 8: a tracked file that changes makes the commit unclean. If the measurement stops, run the command again. It continues from the file.
 
-Every request must be `finished`. The control refuses a question when 32 requests wait, and drops one that has waited 30 seconds. One lost request makes the whole comparison invalid. If that happens, choose a longer gap, record it and repeat this step. Do not change the gap after an engine run.
+Every request must be `finished`. The control refuses a question when 32 requests wait, and drops one that has waited 30 seconds. One lost request makes the whole comparison invalid. If that happens, stop and record it in the decision record. No further change is allowed.
 
 ## 6. Run the three traces
 
@@ -98,7 +98,7 @@ The baselines come first in the list. The first one also measures the arrival ti
 Every report stores the calibration table it used.
 
 ```bash
-caffeinate -is uv run engine bench mixed --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --gap "${GAP:?}" --pause "${PAUSE:?}" --calibration bench/results/m1/raw/calibration.json --out bench/results/m1/raw/gate
+caffeinate -is uv run engine bench mixed-reviews --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --gap "${GAP:?}" --pause "${PAUSE:?}" --calibration bench/results/m1/raw/calibration.json --out bench/results/m1/raw/gate
 ```
 
 ```bash
@@ -109,7 +109,7 @@ caffeinate -is uv run engine bench uniform --backend mlx --target mlx_lm --targe
 caffeinate -is uv run engine bench padding-heavy --backend mlx --target mlx_lm --target fifo --target engine --model-path "$MODEL" --alias coder-7b --runs "${RUNS:?}" --pause "${PAUSE:?}" --calibration bench/results/m1/raw/calibration.json --out bench/results/m1/raw/gate
 ```
 
-One mixed run lasts at least about 99 x gap. The whole mixed trace takes at least 3 x pairs x (99 x gap + pause).
+One mixed run lasts at least 30 minutes, because the last question arrives then. The whole mixed trace takes about 8 hours.
 
 Leave the Mac alone and on mains power. Stop when:
 
@@ -131,7 +131,7 @@ Alternating the order protects the ratios between systems, but not the absolute 
 If a trace was repeated, use the highest number of that trace.
 
 ```bash
-uv run python -m bench.gate --reference --first-text-limit 5 --limit-confirmed 2026-12-23T22:48:00Z bench/results/m1/raw/gate/measured-mixed-1.json bench/results/m1/raw/gate/measured-uniform-1.json bench/results/m1/raw/gate/measured-padding-heavy-1.json | tee bench/results/m1/raw/gate/gate.txt
+uv run python -m bench.gate --reference --first-text-limit 5 --limit-confirmed 2026-12-23T22:48:00Z bench/results/m1/raw/gate/measured-mixed-reviews-1.json bench/results/m1/raw/gate/measured-uniform-1.json bench/results/m1/raw/gate/measured-padding-heavy-1.json | tee bench/results/m1/raw/gate/gate.txt
 ```
 
 Now fill in the results in the decision record, and commit everything:
@@ -160,6 +160,8 @@ One engine allocation failure fails the gate, even if other data is missing.
 The gate cannot see a report that was never given to it, so list every extra report in the decision record.
 
 ## The gap conflict
+
+This section is about the first trace, `mixed`. It explains why a single review could not work.
 
 `mixed` has one review of 8,192 tokens, then 100 questions of 512 tokens at random times with a mean gap. The test should show questions competing with the review. Two things pull the gap in opposite directions.
 

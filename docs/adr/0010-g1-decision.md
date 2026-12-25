@@ -1,6 +1,6 @@
 # 0010 Gate G1 decision
 
-Status: **Failed on 2026-12-25. One change is proposed and waits for the owner's approval.** G1 has not passed. The first result stays on record below. The change is described in [The one allowed change](#the-one-allowed-change). None of it is built.
+Status: **Failed on 2026-12-25. The one allowed change is built and has not run yet.** G1 has not passed. The owner approved the change on 2026-12-25. The first result stays on record below. The change is described in [The one allowed change](#the-one-allowed-change).
 
 On 2026-12-23 the owner decided to build M2 first and to run this gate with the other heavy tests when the project is built. The rules below were fixed before any result.
 
@@ -40,7 +40,7 @@ The coordinating session passed both answers on from the owner.
 
 ## Settings of the runs
 
-Fixed on 2026-12-24, before the first engine run.
+Fixed on 2026-12-24, before the first engine run. They belong to the first result. [The one allowed change](#the-one-allowed-change) has the new ones.
 
 | Setting | Value | Decided by |
 | --- | --- | --- |
@@ -97,10 +97,10 @@ The owner waived the rule that M2 waits for G1. The risk is that later work is b
 
 | Field | Value |
 | --- | --- |
-| Continue, adjust or stop | Adjust once, as proposed below. Waiting for approval |
+| Continue, adjust or stop | Adjust once, as described below. Approved by the owner on 2026-12-25 |
 | Reason | The mixed trace mostly measured questions that queue behind each other, not questions that compete with a review |
-| Decided by | |
-| Date | |
+| Decided by | The owner |
+| Date | 2026-12-25 |
 
 ## Why it failed
 
@@ -115,9 +115,9 @@ During the review the engine was clearly better: the longest wait in every run o
 
 ## The one allowed change
 
-**Proposal: change the mixed trace, not the engine.** The limits, the 100 questions, the 5 pairs and seed 0 stay as they are.
+**The mixed trace changes, not the engine.** The owner approved this on 2026-12-25, before any run of the new trace. It is called `mixed-reviews`. The limits, the 100 questions, the 5 pairs and seed 0 stay as they are.
 
-| Setting | First run | Proposed |
+| Setting | First run | New |
 | --- | --- | --- |
 | Question | 512 prompt and 64 reply tokens | 256 prompt and 64 reply tokens |
 | Mean gap between questions | 6 seconds | 15 seconds |
@@ -134,10 +134,10 @@ With the arrival times of the first run it gives p95 values of 17.84 seconds for
 
 | Trace | Seeds | Engine, p95 | Engine / control | Slowest review, engine / MLX-LM | Lost requests |
 | --- | ---: | ---: | ---: | ---: | --- |
-| **Proposed** | 10 | 4.0 to 5.3 s, 7 of 10 at most 5 s | 0.47 to 0.58 | 0.42 to 0.82 | None |
-| Proposed, all steps 5% slower | 8 | 4.1 to 5.8 s, 6 of 8 at most 5.0 s after rounding | 0.44 to 0.59 | 0.29 to 0.91 | None |
-| Proposed, but a gap of 18 s | 10 | 2.8 to 5.2 s, 9 of 10 at most 5 s | 0.41 to 0.62 | 0.46 to 1.45 | None |
-| Proposed, but a gap of 12 s | 10 | 4.2 to 6.5 s | 0.46 to 0.70 | 0.30 to 0.99 | None |
+| **The new trace** | 10 | 4.0 to 5.3 s, 7 of 10 at most 5 s | 0.47 to 0.58 | 0.42 to 0.82 | None |
+| The new trace, all steps 5% slower | 8 | 4.1 to 5.8 s, 6 of 8 at most 5.0 s after rounding | 0.44 to 0.59 | 0.29 to 0.91 | None |
+| The new trace, but a gap of 18 s | 10 | 2.8 to 5.2 s, 9 of 10 at most 5 s | 0.41 to 0.62 | 0.46 to 1.45 | None |
+| The new trace, but a gap of 12 s | 10 | 4.2 to 6.5 s | 0.46 to 0.70 | 0.30 to 0.99 | None |
 | 256-token questions, gap 15 s, 8,192-token review every 150 s | 7 | 4.4 to 6.2 s | 0.30 to 0.67 | 0.23 to 0.44 | Control, in 3 of 7 |
 | 512-token questions, gap 30 s, 8,192-token review every 120 s | 3 | 6.4 to 8.0 s | 0.56 to 0.64 | 0.34 to 0.77 | None |
 | Old trace, only a longer gap of 12, 18 or 24 s | 4 each | 5.4 to 8.1 s | 0.66 to 1.00, 11 of 12 above 0.75 | Not simulated | Not recorded |
@@ -146,7 +146,7 @@ Other combinations with gaps of 10 to 30 seconds and a review every 90 to 150 se
 
 A lost request makes a comparison invalid. That rules out the 8,192-token reviews beside a control that needs over 30 seconds for some questions. The gap of 18 seconds has a review ratio of 1.45 with seed 0, above the limit of 1.3.
 
-With seed 0 the proposal gives 4.1 seconds, 0.56 and 0.72. With 5% slower steps it gives 4.3 seconds. About 70 of the 100 questions then arrive while a review is unfinished.
+With seed 0 the new trace gives 4.1 seconds, 0.56 and 0.72. With 5% slower steps it gives 4.3 seconds. About 70 of the 100 questions then arrive while a review is unfinished.
 
 ### What this change costs
 
@@ -155,10 +155,10 @@ With seed 0 the proposal gives 4.1 seconds, 0.56 and 0.72. With 5% slower steps 
 - **The 5-second limit may still fail.** The simulation was 1 second too low for the engine in the first run.
 - **It takes longer.** One run lasts at least 30 minutes instead of 10. Five pairs are about 8 hours with pauses, and one round of three systems is about 1 hour 40 minutes. A round is the smallest piece that is kept, so every start would run one round and go past the usual 60 minutes.
 
-### Steps after approval
+### Next steps
 
-1. Add the trace under a new name and point the gate at it. The old trace and its result stay. Add the reviews to the arrival rules and the checks of the trace.
-2. Update the PRD, the run protocol and the final test guide, and show the longer time before the test starts.
-3. Run the baselines once. If either loses a request, stop before any engine run.
-4. Run **all three** traces again on one clean commit, into a new folder. The rule asks for the full protocol.
-5. If G1 fails again, there is no second change: stop, or continue only as a decision-explanation tool with a rewritten goal.
+The trace is built under its new name, and the gate reads only that one. The old trace stays in the code. Simulated again with the built trace, 10 seeds gave the values in the table.
+
+1. The test runs the baselines first. If either loses a request in the first round, it stops before any engine run.
+2. Run **all three** traces again on one clean commit, into a new folder. The rule asks for the full protocol.
+3. If G1 fails again, there is no second change: stop, or continue only as a decision-explanation tool with a rewritten goal.

@@ -1,4 +1,4 @@
-"""The five built-in traces. The same seed always gives the same trace."""
+"""The six built-in traces. The same seed always gives the same trace."""
 
 import random
 from collections.abc import Callable
@@ -13,6 +13,8 @@ _INTERACTIVE = ServiceClass.INTERACTIVE
 
 QUESTIONS = 100
 """Interactive requests in one mixed run, from the benchmark rules in PRD section 13."""
+REVIEW_EVERY_S = 60.0
+"""In `mixed-reviews`. Its other sizes and the reasons are in docs/adr/0010-g1-decision.md."""
 
 
 class _Builder:
@@ -53,6 +55,27 @@ def mixed(seed: int, mean_gap_s: float = 1.0) -> Trace:
     b.add("review", _BACKGROUND, 8192, 256, at_s=0.0, client="reviewer")
     b.questions(QUESTIONS, mean_gap_s)
     return Trace("mixed", "One long review and many short questions", seed, tuple(b.requests))
+
+
+def mixed_reviews(seed: int, mean_gap_s: float = 15.0) -> Trace:
+    """`mixed` with lighter questions, and a new review every minute until the last question.
+
+    It replaced `mixed` in gate G1 after the first result.
+    """
+    b = _Builder(seed)
+    # A generator of its own. The simulation in the decision record used the same arrivals.
+    gaps = random.Random(seed)  # noqa: S311 - repeatable, not secret
+    delays = [0.0]
+    while len(delays) < QUESTIONS:
+        delays.append(delays[-1] + gaps.expovariate(1 / mean_gap_s))
+    for i in range(int(delays[-1] // REVIEW_EVERY_S) + 1):
+        # The questions refer to the first one.
+        id = f"review-{i:02}" if i else "review"
+        b.add(id, _BACKGROUND, 4096, 256, at_s=i * REVIEW_EVERY_S, client="reviewer")
+    for i, delay in enumerate(delays):
+        after = After("review", "first_chunk", round(delay, 6))
+        b.add(f"question-{i:03}", _INTERACTIVE, 256, 64, after=after, client=f"user-{i % 20:02}")
+    return Trace("mixed-reviews", "Questions beside a review a minute", seed, tuple(b.requests))
 
 
 def padding_heavy(seed: int, mean_gap_s: float = 1.0) -> Trace:
@@ -115,6 +138,7 @@ def overload(seed: int, mean_gap_s: float = 1.0) -> Trace:
 
 BUILTIN: dict[str, Callable[[int, float], Trace]] = {
     "mixed": mixed,
+    "mixed-reviews": mixed_reviews,
     "padding-heavy": padding_heavy,
     "uniform": uniform,
     "three-class": three_class,
