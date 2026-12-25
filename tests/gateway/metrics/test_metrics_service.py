@@ -194,7 +194,10 @@ def test_ops_03_every_request_is_counted_once_and_no_secret_appears(running: Run
     verifiers = [text for file in key_files for text in _long_words(file)]
     assert verifiers, "the key store was searched"
     private = [*running.installation.keys, *verifiers]
-    whole = [*(r[:40] for r in replies if r), str(running.installation.home), "rev-1"]
+    # The killed worker may have sent only a letter or two, which any output contains.
+    texts = [r[:40] for r in replies if len(r) >= 20]
+    assert len(texts) >= 2, "the finished replies are searched"
+    whole = [*texts, str(running.installation.home), "rev-1"]
     for path in ("/metrics", "/api/diagnostics"):
         output = running.text(path)
         assert secret.leaks(output) == [], path
