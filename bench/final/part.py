@@ -19,7 +19,7 @@ from typing import Literal
 
 from engine_app.contracts.codec import from_json, to_json
 
-from ..environment import Machine, machine
+from ..environment import Machine, machine, same_program
 
 type Status = Literal["passed", "failed", "not_tested"]
 
@@ -59,11 +59,24 @@ def save(result: PartResult, out: Path, key: str = "") -> Path:
     return path
 
 
+def counts(saved: object, key: str) -> bool:
+    """Whether something saved under one key is still true under another.
+
+    A key is the commit, a space, and a digest of everything else. Commits that hold the same
+    program are equal, so a change of a test or a document throws nothing away.
+    """
+    if not isinstance(saved, str) or saved == key:
+        return saved == key
+    old, _, facts = saved.partition(" ")
+    new, _, wanted = key.partition(" ")
+    return bool(facts) and facts == wanted and same_program(old, new)
+
+
 def load(out: Path, name: str, key: str = "") -> PartResult | None:
     """The saved result, or None if there is none that is readable and has this key."""
     try:
         text = result_path(out, name).read_bytes()
-        if json.loads(text).get("key") != key:
+        if not counts(json.loads(text).get("key"), key):
             return None
         return from_json(PartResult, text)
     except (OSError, ValueError, AttributeError):

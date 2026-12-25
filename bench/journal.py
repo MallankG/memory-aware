@@ -10,6 +10,7 @@ A run that broke by itself is a result like any other. It is kept and never repe
 import json
 import os
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -49,10 +50,17 @@ class Prepared:
 class Journal:
     """The caller must use a new folder for another commit, machine, model or setting."""
 
-    def __init__(self, folder: Path, check: Callable[[Entry], str] = lambda entry: "") -> None:
+    def __init__(
+        self,
+        folder: Path,
+        check: Callable[[Entry], str] = lambda entry: "",
+        piece: Callable[[], AbstractContextManager[None]] = nullcontext,
+    ) -> None:
         self._folder = folder
         self._check = check
         """Looks at every new run and returns why the benchmark must stop, or nothing."""
+        self._piece = piece
+        """Is around every new round, and may raise Stopped before it starts."""
 
     def prepared(self) -> Prepared | None:
         try:
@@ -75,8 +83,21 @@ class Journal:
             entries = _read(path)
             if _complete(entries, targets):
                 return entries
+        with self._piece():
+            return self._run(run, len(tries) + 1, targets, execute)
+
+    def finished_rounds(self, targets: int) -> int:
+        whole = set()
+        for path in self._folder.glob("round-*-try-*.jsonl"):
+            if sum(not e.problem for e in _read(path)) == targets:
+                whole.add(path.name[: len("round-00")])
+        return len(whole)
+
+    def _run(
+        self, run: int, attempt: int, targets: Sequence[str], execute: Callable[[str], Entry]
+    ) -> list[Entry]:
         entries = []
-        with (self._folder / f"round-{run:02}-try-{len(tries) + 1:02}.jsonl").open("xb") as file:
+        with (self._folder / f"round-{run:02}-try-{attempt:02}.jsonl").open("xb") as file:
             for target in targets:
                 entry = execute(target)
                 entry = replace(entry, problem=self._check(entry))

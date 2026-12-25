@@ -26,7 +26,8 @@ Name a package branch `wp-NN-target`, such as `wp-09-worker` or `wp-17-linux-pla
 - While building, run only the tests of the code you changed, plus the static checks below.
 - Do not run the full suite, benchmarks, endurance runs or real-model tests between packages.
 - CI runs the full automatic suite once per pull request update and on `main`. It must be green before a merge.
-- All heavy tests go into one final test that the owner starts with one command after the project is built. It covers gates G1 and G2, real memory use, output correctness, pressure, recovery and the endurance run, and it writes one report. It must resume after an interruption and must state what it could not test. WP-25 delivers it.
+- The heavy tests are in `bench/final`, one file each, and the owner starts them by name. They cover the gates, real memory use, output correctness, pressure, recovery and the endurance run, and write one report. They must resume after an interruption and must state what they could not test.
+- Keep each start short, about an hour. Show progress, say beforehand how long a test takes, and never start a longer one without a clear yes from the owner.
 
 ```bash
 uv run ruff format --check . && uv run ruff check . && uv run mypy && uv run mypy --platform win32 && uv run mypy --platform darwin && uv run lint-imports

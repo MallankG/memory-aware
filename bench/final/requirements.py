@@ -17,7 +17,8 @@ GIB = 1024**3
 REFERENCE = "Mac16,13", "Apple M4", 16 * GIB
 """The MacBook Air M4 with 16 GB that the owner chose. The speed check in bench/results/m1 ran on
 it and recorded these values."""
-ON_THE_MAC = frozenset({"correctness", "g1_proof", "g2_service", "memory", "pressure"})
+SPEED = frozenset({"g1_mixed", "g1_uniform", "g1_padding"})
+ON_THE_MAC = SPEED | {"correctness", "g2_service", "memory", "pressure"}
 """These need the default model on Apple silicon. Other parts check their own needs."""
 FREE_DISK = 10 * GIB
 """Room for reports and for swapped-out memory. The model itself is already there."""
@@ -108,8 +109,7 @@ def check(
         names = ", ".join(mac_parts)
         need(
             False,
-            f"These parts need a Mac with Apple silicon: {names}. Run them there, or choose "
-            "others with --parts.",
+            f"These tests need a Mac with Apple silicon: {names}. Run them there.",
             always=True,
         )
         return found
@@ -131,13 +131,12 @@ def check(
             mode == "normal",
             f"The power mode is {mode}. In System Settings, Battery, set Low Power Mode to Never.",
         )
-    if "g1_proof" in parts:
+    if SPEED.intersection(parts):
         need(
             settings.g1.gap_s is not None,
             "The gap of the mixed trace has not been chosen. Read 'The gap conflict' in "
             "bench/results/m1/README.md, set gap_s in bench/final/settings.toml, record it in "
-            "docs/adr/0010-g1-decision.md and commit both. To run the rest now, leave the part "
-            "out: --skip g1_proof",
+            "docs/adr/0010-g1-decision.md and commit both. The other tests do not need it",
         )
         advise(
             is_reference(state.machine),

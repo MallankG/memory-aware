@@ -6,15 +6,18 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import pytest_record
+from .progress import Steps, clock, note, steps
 
 ROOT = Path(__file__).parents[2]
 CLEAN_UP_S = 120.0
+LOOK_S = 0.5
+LONGEST_NAME = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,11 +58,18 @@ def run_tests(
     tests: Sequence[str],
     environment: Mapping[str, str] | None = None,
     timeout_s: float = 3600.0,
+    *,
+    expected_s: float | None = None,
 ) -> TestRun:
-    """Run pytest on `tests`. The whole output stays in `folder`, only outcomes are returned."""
+    """Run pytest on `tests`. The whole output stays in `folder`, only outcomes are returned.
+
+    With `expected_s`, progress is shown as time instead of as the number of tests.
+    """
     folder.mkdir(parents=True, exist_ok=True)
     record = folder / "tests.jsonl"
+    now = record.with_name(record.name + pytest_record.NOW)
     record.unlink(missing_ok=True)
+    now.unlink(missing_ok=True)
     # Settings of the user's shell must not change what is tested.
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENGINE_")}
     env |= {pytest_record.FILE: str(record.resolve()), **(environment or {})}
@@ -69,14 +79,40 @@ def run_tests(
             command, cwd=ROOT, env=env, stdout=log, stderr=log, start_new_session=True
         )
         try:
-            code = process.wait(timeout_s)
-        except subprocess.TimeoutExpired:
-            code = None
+            if expected_s is None:
+                with steps("starting", None, "tests") as shown:
+                    code = _wait(process, timeout_s, lambda: _show(now, shown))
+            else:
+                with clock("running", expected_s):
+                    code = _wait(process, timeout_s, lambda: None)
         finally:
             # Also after Ctrl-C. The tests must end the services they started.
             _end(process)
     records = tuple(_read(record))
     return TestRun(records, _problem(code, records, timeout_s))
+
+
+def _wait(
+    process: subprocess.Popen[bytes], timeout_s: float, look: Callable[[], None]
+) -> int | None:
+    """The exit code, or None if it took too long."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        with suppress(subprocess.TimeoutExpired):
+            return process.wait(LOOK_S)
+        look()
+    return None
+
+
+def _show(now: Path, shown: Steps) -> None:
+    with suppress(OSError, ValueError):
+        total, *started = now.read_text("utf-8").splitlines()
+        if started:
+            name = started[-1].rpartition("::")[2].removeprefix("test_").replace("_", " ")
+            shown.label(name if len(name) <= LONGEST_NAME else f"{name[:LONGEST_NAME]}...")
+            shown.done(len(started) - 1, int(total))
+            if shown.changed(len(started)):
+                note(f"test {len(started)} of {total}: {name}")
 
 
 def _end(process: subprocess.Popen[bytes]) -> None:

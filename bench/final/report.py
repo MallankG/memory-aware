@@ -10,6 +10,7 @@ from engine_app.contracts.codec import to_json
 
 from ..environment import Machine
 from .part import PartResult, write_atomically
+from .requirements import SPEED
 
 NAME = "final-report"
 WORDS = {"passed": "passed", "failed": "**failed**", "not_tested": "not tested"}
@@ -61,8 +62,8 @@ def _markdown(
     lines = ["# Final test", ""]
     if facts.quick:
         lines += ["> **Quick run. It proves nothing about speed, memory or any gate.**", ""]
-    g1 = next((r for r in results if r.name == "g1_proof"), None)
-    if g1 is None or g1.status != "passed":
+    g1 = [r.status for r in results if r.name in SPEED]
+    if len(g1) < len(SPEED) or set(g1) != {"passed"}:
         lines += [
             "> Gate G1 has not passed. Nothing here shows that the engine is faster than a simple "
             "queue or than MLX-LM.",

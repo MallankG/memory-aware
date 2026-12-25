@@ -1,4 +1,4 @@
-"""Gate G4, second half: 24 hours of mixed work, then memory and ledger as at the start.
+"""Gate G4, last part: 24 hours of mixed work, then memory and ledger as at the start.
 
 The run is one piece. If it is interrupted, if the computer sleeps or if the clock jumps, it does
 not count and starts again from zero. What counts as memory is explained in
@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..environment import UNKNOWN, code_version
 from .part import PartResult, Status
+from .progress import say
 from .real import MODEL, installed_models
 from .requirements import on_reference_mac
 from .tests import TestRun, run_tests
@@ -21,6 +22,8 @@ from .tests import TestRun, run_tests
 NAME = "g4_endurance"
 TEST = "tests/e2e/platforms/test_endurance.py"
 DAY_S = 24 * 3600.0
+SHORT_S = 2 * 3600.0
+"""Of g4_short_run. It can find a fault, but the gate needs the whole day."""
 QUICK_S = 60.0
 MOST_CHANGE_PERCENT = 2.0
 """Gate G4: the memory at the end differs by no more than this from that at the start."""
@@ -30,30 +33,47 @@ KEPT = ("result.json", "progress.jsonl")
 
 
 def run(out: Path, *, quick: bool) -> PartResult:
+    return last(out, NAME, QUICK_S if quick else DAY_S, quick=quick)
+
+
+def last(out: Path, name: str, duration: float, *, quick: bool) -> PartResult:
+    """The mixed work for this long, as the part with this name."""
     models = [] if quick else installed_models()
     if not quick and not models:
         reason = f"No model is installed. Run: uv run engine pull {MODEL}"
-        return PartResult(NAME, "not_tested", reason)
-    return endure(out / NAME, QUICK_S if quick else DAY_S, models[0] if models else None)
+        return PartResult(name, "not_tested", reason)
+    return endure(out / name, name, duration, models[0] if models else None)
 
 
-def endure(folder: Path, duration: float, model: str | None) -> PartResult:
+def endure(folder: Path, name: str, duration: float, model: str | None) -> PartResult:
     """Without a model, a tiny one is made. Then the run never counts."""
     folder.mkdir(parents=True, exist_ok=True)
     earlier = set_aside(folder)
-    print(f"  {duration / 3600:g} hours with {model or 'a tiny model'}", flush=True)
-    print(f"  one line per minute in {NAME}/progress.jsonl", flush=True)
+    length = f"{duration / 3600:g} hours" if duration >= 3600 else f"{duration / 60:g} minutes"
+    say(f"  {length} with {model or 'a tiny model'}, after some time to prepare")
+    say(f"  one line per minute in {name}/progress.jsonl")
     environment = {
         "ENGINE_ENDURANCE_S": str(duration),
         "ENGINE_ENDURANCE_FOLDER": str(folder.resolve()),
         **({"ENGINE_E2E_MODEL": model} if model else {}),
     }
-    tests = run_tests(folder / "tests", [TEST], environment, duration + AROUND_S)
+    tests = run_tests(
+        folder / "tests", [TEST], environment, duration + AROUND_S, expected_s=duration
+    )
     try:
         found = json.loads((folder / "result.json").read_text("utf-8"))
     except (OSError, ValueError):
         found = None
-    return judge(found, tests, earlier, model, code_version(), on_reference_mac())
+    return judge(
+        found,
+        tests,
+        earlier,
+        model,
+        code_version(),
+        on_reference_mac(),
+        name=name,
+        needed_s=duration,
+    )
 
 
 def set_aside(folder: Path) -> int:
@@ -76,6 +96,9 @@ def judge(
     model: str | None,
     commit: str,
     reference: bool,
+    *,
+    name: str = NAME,
+    needed_s: float = DAY_S,
 ) -> PartResult:
     measurements: dict[str, object] = {
         "commit": commit,
@@ -88,7 +111,7 @@ def judge(
     again = f"{earlier} earlier runs were interrupted and do not count. " if earlier else ""
 
     def result(status: Status, reason: str) -> PartResult:
-        return PartResult(NAME, status, again + reason, measurements)
+        return PartResult(name, status, again + reason, measurements)
 
     if found is None:
         skipped = tests.named("skipped")
@@ -107,7 +130,7 @@ def judge(
         return result("failed", "The run did not measure what the gate needs.")
     text = f"Memory changed by {change:+.2f}% and the ledger was empty."
     lasted = found.get("lasted_s")
-    if model is None or not isinstance(lasted, int | float) or lasted < DAY_S:
+    if model is None or not isinstance(lasted, int | float) or lasted < max(needed_s, SHORT_S):
         return result("not_tested", f"A trial proves nothing. {text}")
     if abs(change) > MOST_CHANGE_PERCENT:
         return result("failed", f"{text} At most {MOST_CHANGE_PERCENT:g}% is allowed.")
@@ -117,7 +140,10 @@ def judge(
         return result("not_tested", f"This is not the reference Mac. {text}")
     if commit == UNKNOWN or commit.endswith("-dirty"):
         return result("not_tested", f"The code is not a clean commit, so this cannot count. {text}")
-    return result("passed", f"24 hours of mixed work with {model}. {text}")
+    done = f"{needed_s / 3600:g} hours of mixed work with {model}. {text}"
+    if needed_s < DAY_S:
+        done += f" The gate still needs {NAME}, the 24-hour run."
+    return result("passed", done)
 
 
 NOT_THE_SERVICE = (
@@ -145,7 +171,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path("bench-results/endurance-trial"))
     chosen = parser.parse_args()
     models = [] if chosen.tiny else installed_models()
-    result = endure(chosen.out, chosen.minutes * 60, models[0] if models else None)
+    result = endure(chosen.out, NAME, chosen.minutes * 60, models[0] if models else None)
     print(f"{result.status}: {result.reason}")
 
 

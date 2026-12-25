@@ -1,6 +1,6 @@
 """The owner's record of the two real clients of gate G2: `<out>/clients.toml`.
 
-It is not in the repository, because a new commit would discard every finished result.
+It is not in the repository, because it is a note about one computer.
 """
 
 import json
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from ..environment import code_version, machine
+from ..environment import code_version, machine, same_program
 from .part import write_atomically
 
 FILE = "clients.toml"
@@ -65,7 +65,8 @@ def read_clients(out: Path) -> dict[str, Client]:
     found = {kind: client for kind in KINDS if (client := _client(kind, data.get(kind, {})))}
     if found:
         for name, value in _here().items():
-            if data.get(name) != value:
+            saved = str(data.get(name))
+            if saved != value and not (name == "commit" and same_program(saved, value)):
                 raise WrongRecord(
                     f"{FILE} is for another {name}. Rename it, start the final test again to get a "
                     "new file, and try both clients with this code on this machine."

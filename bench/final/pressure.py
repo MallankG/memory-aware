@@ -14,7 +14,9 @@ from ..runner import benchmark
 from ..targets import SetupError, Spec
 from ..trace import Trace
 from .part import PartResult
+from .progress import clock, say
 from .real import spec
+from .speed import CALIBRATION
 from .tests import run_tests
 
 NAME = "pressure"
@@ -30,7 +32,7 @@ GAPS = (
 
 def run(out: Path, *, quick: bool) -> PartResult:
     folder = out / NAME
-    print("  the pressure signal of macOS", flush=True)
+    say("  the pressure signal of macOS")
     tests = run_tests(folder / "platform", ["tests/platforms/macos"])
     measurements = tests.measurements()
     skipped = measurements["not_tested"]
@@ -39,7 +41,7 @@ def run(out: Path, *, quick: bool) -> PartResult:
         found = tests.problem or "The signal works."
         return PartResult(NAME, "not_tested", f"Quick run without the model. {found}", measurements)
     try:
-        result, values = overload(folder, spec())
+        result, values = overload(folder, out / CALIBRATION, spec())
     except SetupError as problem:
         return PartResult(NAME, "not_tested", str(problem), measurements)
     problems = [*([tests.problem] if tests.problem else []), *judge(result, GAP_S)]
@@ -50,15 +52,18 @@ def run(out: Path, *, quick: bool) -> PartResult:
     return PartResult(NAME, "passed", reason, measurements)
 
 
-def overload(folder: Path, spec: Spec, gap_s: float = GAP_S) -> tuple[RunResult, dict[str, object]]:
+def overload(
+    folder: Path, calibration: Path, spec: Spec, gap_s: float = GAP_S
+) -> tuple[RunResult, dict[str, object]]:
     trace: Trace = BUILTIN["overload"](0, gap_s)
     report = benchmark(
         trace,
         ["engine"],
         spec,
         1,
-        progress=lambda message: print(f"  overload: {message}", flush=True),
-        calibration=folder / "calibration.json",
+        progress=lambda message: say(f"  overload: {message}"),
+        calibration=calibration,
+        around=lambda run, name: clock("overload", None),
     )
     write(report, folder)
     (result,), (metrics,) = report.runs, report.metrics

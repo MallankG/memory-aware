@@ -1,6 +1,7 @@
 """How gate G4 is judged. The runs themselves are tried by tests/e2e/platforms."""
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -8,7 +9,8 @@ from typing import Any
 import pytest
 from e2e.platforms.endurance import GAP_S, Clocks, Ended, Plan
 
-from bench.final import g4_endurance, g4_load
+from bench.final import g4_decisions, g4_endurance, g4_service, sitting, units
+from bench.final.sitting import Paused, Sitting
 from bench.final.tests import Record, TestRun
 from bench.load.decisions import LIMIT_MS, Result, Times, measure, times
 
@@ -38,22 +40,14 @@ def test_g4_every_measured_decision_has_a_full_load() -> None:
 
 
 def judged(decisions: Result = DECISIONS, **changes: Any) -> tuple[str, str]:
-    given: dict[str, Any] = {
-        "service": outcomes_of("passed", "skipped"),
-        "crash": "",
-        "commit": COMMIT,
-        "reference": True,
-        "quick": False,
-        **changes,
-    }
-    result = g4_load.judge(decisions, **given)
+    given: dict[str, Any] = {"commit": COMMIT, "reference": True, "quick": False, **changes}
+    result = g4_decisions.judge(decisions, **given)
     assert result.measurements["not_tested"]
     return result.status, result.reason
 
 
-def test_g4_load_passes_only_with_fast_decisions_on_the_reference_mac() -> None:
+def test_g4_passes_only_with_fast_decisions_on_the_reference_mac() -> None:
     assert judged()[0] == "passed"
-    assert judged(service=None)[0] == "passed", "a missing model is a gap, not part of the gate"
     slow = replace(DECISIONS, decisions=replace(GOOD, p99=LIMIT_MS + 0.001))
     assert judged(slow)[0] == "failed"
     assert judged(reference=False)[0] == "not_tested"
@@ -61,13 +55,57 @@ def test_g4_load_passes_only_with_fast_decisions_on_the_reference_mac() -> None:
     assert judged(quick=True)[0] == "not_tested"
 
 
-def test_g4_load_does_not_hide_what_went_wrong_beside_the_gate() -> None:
-    broken = outcomes_of("passed", "failed", problem="1 tests failed.")
-    status, reason = judged(service=broken)
-    assert status == "failed" and "test_1: why" in reason and "4.9 ms" in reason
-    assert judged(service=outcomes_of(problem="It could not run."))[0] == "failed"
-    assert judged(crash="No.")[0] == "failed"
-    assert judged(service=outcomes_of("skipped", problem="Every test was skipped."))[0] == "passed"
+# The service under load
+
+
+def test_g4_the_service_test_runs_each_test_as_a_piece(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = Path(g4_service.FILE).read_text("utf-8")
+    assert set(re.findall(r"^def (test_\w+)", source, re.MULTILINE)) == {*g4_service.TESTS.values()}
+
+    ran: list[str] = []
+    results = {"two_models": outcomes_of("skipped", problem="Every test was skipped.")}
+
+    def run_tests(folder: Path, *_: Any) -> TestRun:
+        ran.append(folder.name)
+        return results.get(folder.name, outcomes_of("passed"))
+
+    monkeypatch.setattr(units, "run_tests", run_tests)
+    monkeypatch.setattr(g4_service, "installed_models", lambda: ["coder-7b"])
+    result = g4_service.run(tmp_path, quick=False)
+    assert result.status == "passed", "a missing second model is a gap"
+    assert any("Two models" in gap for gap in result.measurements["not_tested"])  # type: ignore[attr-defined]
+    assert ran == list(g4_service.TESTS)
+    g4_service.run(tmp_path, quick=False)
+    assert ran == list(g4_service.TESTS), "finished pieces are kept"
+
+    results["scrapes"] = outcomes_of("passed", "failed", problem="1 tests failed.")
+    broken = g4_service.run(tmp_path / "other", quick=False)
+    assert broken.status == "failed" and "test_1: why" in broken.reason
+    monkeypatch.setattr(g4_service, "installed_models", list)
+    assert g4_service.run(tmp_path, quick=False).status == "not_tested"
+
+
+def test_pieces_stop_when_the_time_is_over_and_go_on_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now, ran = [0.0], list[str]()
+
+    def run_tests(folder: Path, *_: Any) -> TestRun:
+        ran.append(folder.name)
+        now[0] += 40
+        return outcomes_of("passed")
+
+    monkeypatch.setattr(units, "run_tests", run_tests)
+    pieces = {name: [name] for name in "abc"}
+    monkeypatch.setattr(sitting, "current", Sitting(60, lambda: now[0]))
+    with pytest.raises(Paused, match="everything so far is saved"):
+        units.run_units(tmp_path, pieces, {}, 1.0)
+    assert ran == ["a"]
+    monkeypatch.setattr(sitting, "current", Sitting(100, lambda: now[0]))
+    assert len(units.run_units(tmp_path, pieces, {}, 1.0).records) == 3
+    assert ran == ["a", "b", "c"]
 
 
 # The long run
@@ -106,6 +144,18 @@ def test_g4_endurance_needs_a_whole_day_and_the_same_memory() -> None:
     assert endurance(found(), reference=False)[0] == "not_tested"
     assert endurance(found(), commit=f"{COMMIT}-dirty")[0] == "not_tested"
     assert endurance(found(), outcomes_of("failed", problem="1 tests failed."))[0] == "failed"
+
+
+def test_g4_the_short_run_can_pass_but_names_the_24_hours() -> None:
+    short: dict[str, Any] = {"name": "g4_short_run", "needed_s": g4_endurance.SHORT_S}
+    lasted = found(lasted_s=g4_endurance.SHORT_S + 1)
+    status, reason = endurance(lasted, **short)
+    assert status == "passed" and "2 hours" in reason and "still needs g4_endurance" in reason
+    leak = found(lasted_s=g4_endurance.SHORT_S + 1, after={"total": 1030})
+    assert endurance(leak, **short)[0] == "failed"
+    assert endurance(found(lasted_s=60), **short)[0] == "not_tested"
+    assert endurance(found(lasted_s=61), name="g4_endurance", needed_s=60.0)[0] == "not_tested"
+    assert endurance(lasted)[0] == "not_tested", "two hours are no day"
 
 
 def test_g4_endurance_says_why_a_run_does_not_count() -> None:

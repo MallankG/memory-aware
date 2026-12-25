@@ -7,9 +7,9 @@ from typing import Any
 import pytest
 
 from bench.final import __main__ as command
-from bench.final import clients, g2_service
+from bench.final import clients, g2_service, units
 from bench.final.clients import FILE
-from bench.final.g2_service import NEEDED, SERVICE
+from bench.final.g2_service import NEEDED
 from bench.final.part import PartResult
 from bench.final.report import Facts, write_report
 from bench.final.requirements import look
@@ -17,6 +17,7 @@ from bench.final.settings import load_settings
 from bench.final.tests import Record, TestRun
 
 EDITOR = {"name": "Editor X", "version": "1.2", "date": "2026-12-31", "worked": "yes", "note": ""}
+SERVICE = {"service": ["the service"]}
 CHAT = {**EDITOR, "name": "Chat Y", "version": "0.9"}
 
 
@@ -34,7 +35,7 @@ class FakeTests:
 
     def __call__(self, folder: Path, tests: Sequence[str], *more: Any) -> TestRun:
         self.runs.append(folder.name)
-        if tests == SERVICE:
+        if tests == SERVICE["service"]:
             return self.service
         if isinstance(self.parts, BaseException):
             raise self.parts
@@ -44,7 +45,9 @@ class FakeTests:
 @pytest.fixture
 def tests(monkeypatch: pytest.MonkeyPatch) -> FakeTests:
     stand_in = FakeTests()
+    monkeypatch.setattr(g2_service, "SERVICE", SERVICE)
     monkeypatch.setattr(g2_service, "run_tests", stand_in)
+    monkeypatch.setattr(units, "run_tests", stand_in)
     monkeypatch.setattr(clients, "code_version", lambda: "a" * 40)
     return stand_in
 

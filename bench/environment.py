@@ -2,9 +2,11 @@
 
 import re
 import shutil
+import subprocess
 import sys
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import psutil
@@ -17,7 +19,16 @@ from engine_app.platforms.common.machine import (
     read_text,
 )
 
-__all__ = ["UNKNOWN", "Condition", "Machine", "code_version", "condition", "machine", "parse_pmset"]
+__all__ = [
+    "UNKNOWN",
+    "Condition",
+    "Machine",
+    "code_version",
+    "condition",
+    "machine",
+    "parse_pmset",
+    "same_program",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +52,30 @@ def code_version(root: Path = Path(__file__).parents[1]) -> str:
         [git, "-C", str(root), "status", "--porcelain", "--untracked-files=no"]
     )
     return f"{commit}-dirty" if changed.strip() else commit
+
+
+PROGRAM = (
+    "src",
+    "native",
+    "bench/targets",
+    *(f"bench/{name}.py" for name in ("builtin", "metrics", "target", "timing", "trace")),
+)
+"""What decides how something performs, or what is asked of it."""
+
+
+@lru_cache
+def same_program(a: str, b: str, root: Path = Path(__file__).parents[1]) -> bool:
+    """Whether two commits hold the same engine and the same baselines and workloads.
+
+    Tests, documents and the code that shows or stores results may differ.
+    """
+    if a == b:
+        return True
+    git = shutil.which("git")
+    if git is None or not all(re.fullmatch(r"[0-9a-f]{40}", commit) for commit in (a, b)):
+        return False
+    command = [git, "-C", str(root), "diff", "--quiet", a, b, "--", *PROGRAM]
+    return subprocess.run(command, capture_output=True, check=False).returncode == 0  # noqa: S603
 
 
 def condition() -> Condition:
