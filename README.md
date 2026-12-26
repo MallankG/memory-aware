@@ -10,7 +10,7 @@
 memory-aware runs a language model on your own computer and shares it between several programs, such as an editor, a chat app and a review script. It works out how much memory each request needs before it starts it, and keeps room for short questions. It speaks the OpenAI chat API, so programs that let you set their address and key can use it.
 
 > [!IMPORTANT]
-> **In development.** All parts are built and tested together on Linux with a simulated model. The whole service has not yet run with a real model, on a Mac, on Windows or on any GPU. There is no claim about speed. See [Status](#status).
+> **In development.** All parts are built and tested together on Linux with a simulated model. The whole service has not yet run with a real model, on a Mac, on Windows or on any GPU. The only speed result is one benchmark of the engine on one Mac. See [Status](#status).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/status-page-dark.png">
@@ -206,12 +206,21 @@ All start with `uv run`.
 | --- | --- |
 | All 25 work packages | Built and merged |
 | Automatic tests | Pass on Linux, with a simulated and a tiny random model. The complete code has not run on macOS or Windows yet |
-| **G1:** faster first replies than a simple queue and plain MLX-LM | Open. Not measured |
+| **G1:** faster first replies than a simple queue and plain MLX-LM | Passed on 2026-12-26 on a MacBook Air M4, at the second attempt. See below |
 | **G2:** the whole service with real clients | Open. Tested with a simulated model only |
 | **G3:** all three systems, with a real model and NVIDIA GPUs | Open. No such computer has run it |
 | **G4:** decisions within 5 ms under heavy load, and an 8-hour run | Open. On a shared Linux machine, 99 of 100 decisions took at most 7.2 ms |
 
 A gate passes only with a measurement on real hardware. `uv run python -m bench.final` lists the tests for the reference Mac and starts them one by one. The [final test guide](docs/guide/final-test.md) explains it.
+
+**What G1 showed.** With 100 short questions beside a review every minute, 95 of 100 questions got their first text within 3.5 seconds. With a simple queue it was 7.6 seconds, and with plain MLX-LM 51.4. The limits:
+
+- The first attempt failed. The workload was then replaced by one with shorter questions and reviews, so this pass is weaker evidence.
+- The slowest review took 108 seconds, against 49 with the simple queue.
+- The engine is not faster overall. With many equal jobs it wrote 4.9% fewer tokens per second than the simple queue, just inside the limit of 5%.
+- MLX-LM became slower during the test, by more than the protocol proposes to accept. The difference was too large for that to change the result.
+
+[ADR 0010](docs/adr/0010-g1-decision.md) has both results.
 
 There is no installer to download yet. [Packaging](docs/handoff/WP-24.md) says how to build one.
 

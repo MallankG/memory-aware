@@ -39,6 +39,6 @@
 
 **Speed**
 
-- Gate G1 is open, so there is no claim that this engine is faster than a simple queue or than MLX-LM.
+- Gate G1 passed for one workload on one Mac, at the second attempt. Short questions beside reviews got their first text sooner than with a simple queue or MLX-LM, but reviews took about twice as long as with the simple queue. The engine is not faster in general. See [ADR 0010](../adr/0010-g1-decision.md).
 
 Every work package lists its own gaps in [docs/handoff](../handoff).
