@@ -1,6 +1,6 @@
 # 0010 Gate G1 decision
 
-Status: **Failed on 2026-12-25. The one allowed change is built and has not run yet.** G1 has not passed. The owner approved the change on 2026-12-25. The first result stays on record below. The change is described in [The one allowed change](#the-one-allowed-change).
+Status: **Passed on 2026-12-26, at the second attempt.** The first result failed on 2026-12-25. The owner then approved the one allowed change, a new mixed trace, before any run of it. A pass on a trace that was chosen after a failure is weaker evidence than a pass of the first trace. Both results are on record below. See [The second result](#the-second-result).
 
 On 2026-12-23 the owner decided to build M2 first and to run this gate with the other heavy tests when the project is built. The rules below were fixed before any result.
 
@@ -12,16 +12,16 @@ Does the engine serve short interactive work better than a simple queue and bett
 
 From PRD section 13. `bench/gate.py` checks them. `bench/results/m1/README.md` is the run protocol.
 
-| Trace | Criterion | Threshold | Result |
-| --- | --- | --- | --- |
-| Mixed | p95 time to first text against the first-in-first-out control | At least 25% lower | **Failed**: 12.5% lower (0.875) |
-| Mixed | p95 time to first text against unmodified MLX-LM | At least 10% lower | Passed: 85% lower (0.146) |
-| Mixed | p95 time to first text, default model, reference Mac | At most 5 seconds | **Failed**: 16.61 seconds |
-| Mixed | Review completion against unmodified MLX-LM | At most 1.3 times | Passed: 0.385 times |
-| Uniform | Throughput loss against the control | At most 5% | Passed: 4.2% |
-| Uniform | Throughput loss against unmodified MLX-LM | At most 5% | Passed: 3.4% |
-| Padding-heavy | Peak GPU memory against the control | At least 15% lower | Passed: 22.4% lower |
-| All three | Allocation failures in the engine | None | Passed: none |
+| Trace | Criterion | Threshold | First result, trace `mixed` | Second result, trace `mixed-reviews` |
+| --- | --- | --- | --- | --- |
+| Mixed | p95 time to first text against the first-in-first-out control | At least 25% lower | **Failed**: 12.5% lower (0.875) | Passed: 53.9% lower (0.461) |
+| Mixed | p95 time to first text against unmodified MLX-LM | At least 10% lower | Passed: 85% lower (0.146) | Passed: 93.1% lower (0.069) |
+| Mixed | p95 time to first text, default model, reference Mac | At most 5 seconds | **Failed**: 16.61 seconds | Passed: 3.50 seconds |
+| Mixed | Review completion against unmodified MLX-LM | At most 1.3 times | Passed: 0.385 times | Passed: 0.654 times |
+| Uniform | Throughput loss against the control | At most 5% | Passed: 4.2% | Passed: 4.9% |
+| Uniform | Throughput loss against unmodified MLX-LM | At most 5% | Passed: 3.4% | Passed: 4.3% |
+| Padding-heavy | Peak GPU memory against the control | At least 15% lower | Passed: 22.4% lower | Passed: 22.4% lower |
+| All three | Allocation failures in the engine | None | Passed: none | Passed: none |
 
 All must pass. Missing or invalid data means "not evaluable", which is not a pass. Simulated runs, other models and runs without an Apple silicon GPU can never satisfy the gate.
 
@@ -80,7 +80,7 @@ If an answer changes a reading, change `bench/gate.py` and this record together,
 
 The owner waived the rule that M2 waits for G1. The risk is that later work is built before the main claim is tested. Until G1 passes, nothing may claim that the engine is faster than the control or MLX-LM.
 
-## Results
+## Results of the first run
 
 | Field | Value |
 | --- | --- |
@@ -93,7 +93,7 @@ The owner waived the rule that M2 waits for G1. The risk is that later work is b
 | Drift | p95 of the first text rose in later runs: 1.294 for the control and 1.227 for the engine on the mixed trace. Uniform, control: first text 1.126, completion 1.137, throughput 0.886. The protocol accepts 0.90 to 1.10, so by its proposed rule both traces should be repeated with a longer pause |
 | Gate output | Fail: first text against the control 0.875, must be at most 0.75. First text 16.610 s, must be at most 5.0 |
 
-## Decision
+## Decision after the first run
 
 | Field | Value |
 | --- | --- |
@@ -162,3 +162,51 @@ The trace is built under its new name, and the gate reads only that one. The old
 1. The test runs the baselines first. If either loses a request in the first round, it stops before any engine run.
 2. Run **all three** traces again on one clean commit, into a new folder. The rule asks for the full protocol.
 3. If G1 fails again, there is no second change: stop, or continue only as a decision-explanation tool with a rewritten goal.
+
+## The second result
+
+All three traces ran on one clean commit on the reference Mac, on mains power and without a heat warning. `bench/gate.py` read the three reports together and answered `G1: pass`.
+
+| Field | Value |
+| --- | --- |
+| Gap, pause and pairs used | 15 s, 180 s and 5. All 5 pairs of all traces finished |
+| Commit | `5eb08464d233924eaf2c470483aea37c37c01187` |
+| When | Padding-heavy and uniform on 2026-12-25, mixed in the night to 2026-12-26 |
+| Failed and interrupted runs | None. No round was left out and no request was lost |
+| Reports given to the gate | In `bench-results/final/` on the reference Mac, with these SHA-256 values |
+| `g1_mixed/measured-mixed-reviews-1.json` | `8685a28bafb25e916df6511421a6528f8e67fcd7440e947759dddf8fc6ee9dba` |
+| `g1_uniform/measured-uniform-1.json` | `9da68cee18fe616747598b9cb1c7f8e12679f9c089acf0cf517bbbb85558c79f` |
+| `g1_padding/measured-padding-heavy-1.json` | `7033cd15c15e57a64e9ac743f5fc0372f50e3ab6ed65c9d123076e16df15d047` |
+
+Medians of the five mixed runs, in seconds:
+
+| Value | Engine | Control | MLX-LM |
+| --- | ---: | ---: | ---: |
+| First text of a question, p50 | 2.09 | 2.13 | 15.85 |
+| First text of a question, p95 | 3.50 | 7.55 | 51.40 |
+| Slowest review | 108.1 | 49.0 | 167.0 |
+
+In each engine run, 72 to 75 of the 100 questions arrived while a review was unfinished.
+
+### Limits of this result
+
+- **The first result failed.** The new trace was chosen afterwards, with a simulation that includes the engine. Its questions and reviews are shorter. The pass says nothing about 512-token questions within 5 seconds, or about 8,192-token reviews.
+- **Reviews pay for it.** The slowest review took 2.2 times as long as with the control. The gate compares reviews only with MLX-LM.
+- **Half of the questions gain nothing against the control.** The p50 is almost the same. The gain is in the long waits.
+- **Uniform speed passed with almost no margin.** Throughput against the control was 0.951, and the limit is 0.95. The five pairs gave 0.920, 0.954, 0.990, 0.951 and 0.917.
+- **Prompts of different lengths ran slower.** On the padding-heavy trace, the engine's median throughput was 11% below the control's. The gate checks only memory there.
+- **MLX-LM drifted.** On the mixed trace its p95 of the first text rose to 1.196 in later runs, and its slowest review to 1.146. The engine (0.909 and 0.981) and the control (0.960 and 0.975) stayed within 0.90 to 1.10, as did all systems on the other two traces.
+- **The speed check has no repeat on mains power on record.** The gap of 15 seconds came from the simulation above.
+- **The raw reports are not published yet.** PRD section 13 asks for that. They are only on the reference Mac.
+
+### Decision
+
+| Field | Value |
+| --- | --- |
+| Continue, adjust or stop | Continue. G1 has passed |
+| Drift | By the proposed rule of the protocol, the mixed trace would be repeated once with a longer pause. The owner accepted the result without a repeat |
+| Reason | Only MLX-LM drifted. In its worst pair the engine still had 0.082 of the p95 of MLX-LM, with a limit of 0.90, and 0.699 of its review time, with a limit of 1.3 |
+| Decided by | The owner |
+| Date | 2026-12-26 |
+
+Any claim from this result must name the trace, the control or MLX-LM, the first failure and the slower reviews.
