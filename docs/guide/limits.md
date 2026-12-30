@@ -5,10 +5,11 @@
 | Machine | What ran there | Result |
 | --- | --- | --- |
 | MacBook Air M4, 16 GB (reference Mac) | One 512-token question, three times, on unmodified MLX-LM with the 7B model, on battery | [Raw data](../../bench/results/m1/raw/speed-check). It measures the Mac, not this engine |
+| The same Mac | The whole service with the 7B model: gates G1, G2 and G4, correctness, memory and simulated pressure | Passed. See [the gates](../PRD.md#gates) |
 | Test machines of GitHub for macOS 15, Ubuntu 24.04 and Windows Server 2025 | The automatic tests, with a simulated or a tiny random model | They must pass before every merge. No GPU result |
 | Linux machine without a GPU | Part of the backend tests with the 1.5B model | Correct replies. See [WP-04](../handoff/WP-04.md) |
 
-**Not tested yet:** this engine with a real model on Metal, the whole service with a real model, any NVIDIA GPU, Windows 11 itself, and the 14B model. The [final test](final-test.md) covers the first two on the reference Mac.
+**Not tested yet:** any NVIDIA GPU, a real model on Linux or Windows with the whole service, Windows 11 itself, real memory pressure on purpose, and the 14B model.
 
 ## Known limits
 
@@ -20,12 +21,16 @@
 
 **Requests**
 
-- Text only. No images, tools, `seed` or reuse of earlier prompts.
+- Text only. No images, tools, `seed` or reuse of earlier prompts. A program that always sends tools is refused, see [Clients](clients.md).
 - Several models can run at the same time and share one budget. They are fixed when the service starts, and all use the same model library.
 - Queue limits count for each model, so one client can have 8 waiting requests in each.
 - Only programs on the same machine can connect.
 - A prompt and its reply together can have up to 32,768 tokens, if the budget allows it. The service never shortens them.
 - The memory for the whole reply limit is reserved from the start. A lower `max_tokens` lets more requests run together.
+
+**Memory**
+
+- On a Mac with 16 GB, the 7B model leaves little room for other large programs. Next to VS Code, seven of nine requests of an editor waited longer than 30 seconds and expired. Close other programs, or try `coder-1.5b`.
 
 **Behavior**
 

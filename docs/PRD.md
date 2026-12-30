@@ -808,6 +808,12 @@ Thresholds are proposed, except the absolute time limit of G1. The owner confirm
 
 **Second result: passed on 2026-12-26.** With the new trace, p95 of the first text was 3.5 seconds, 54% lower than the control and 93% lower than MLX-LM. The evidence is weaker than a pass of the first trace, because the trace was chosen after a failure. The slowest review took 2.2 times as long as with the control, uniform throughput passed at 0.951 with a limit of 0.95, and MLX-LM drifted by more than the proposed 10%. The owner accepted the result without a repeat.
 
+**G2 passed on 2026-12-30** on the reference Mac, with commit `d45d718`. All automatic checks passed with the 7B model. The owner recorded Continue 2.0.0 and Open WebUI 0.14.3 as working. Both programs are unmodified, but Open WebUI was refused with its default settings, because it sends tools. It worked with Function Calling set to Legacy, and the owner accepted that. Claude ran the trial of Open WebUI for the owner. Continue was tried in Chat mode: one reply finished, one was stopped halfway, and seven requests expired in the queue while the Mac was short of memory. In an earlier start, four tests of the demonstration failed, most likely also for lack of memory. They passed later with more memory free and the same code. Offline use was tested by blocking downloads, not with the network switched off.
+
+**G4 passed on 2026-12-30** on the same Mac and commit. p99 decision time was 2.3 ms, the longest decision took 25.5 ms. After 8 hours with the 7B model, memory had changed by 0.14% and the ledger was empty. Memory pressure was simulated. No default limit was raised. See `bench/results/m4/`.
+
+**G3 is open.** It needs a Linux and a Windows computer with an NVIDIA GPU.
+
 A claim about speed must name the trace, what it was compared with, the first failure and the slower reviews. The engine is not faster in general.
 
 **If G1 fails.** Find out whether policy, chunk size or the backend is the cause, and allow one round of changes. If it still fails, stop, or continue only as a decision-explanation tool with a rewritten goal. Do not start M2 on hope.

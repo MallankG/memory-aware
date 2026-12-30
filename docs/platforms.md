@@ -119,8 +119,8 @@ Every system also uses three marks on available memory: constrained below **15%*
 | llama.cpp conformance, tiny model, CPU | CI | CI and one virtual machine | CI |
 | MLX conformance, tiny model, CPU | CI | CI | Does not apply |
 | Demonstration, real platform, tiny model, CPU | **No, waits for the first CI run** | One virtual machine | **No, waits for the first CI run** |
-| Demonstration with a real model | **No** | **No** | **No** |
-| Any GPU | **No** | **No** | **No** |
+| Demonstration with a real model | Reference Mac, 7B model | **No** | **No** |
+| Any GPU | Reference Mac, Metal | **No** | **No** |
 | Real warning or critical pressure | **No** | A constrained level once, by hand | **No** |
 | Another user cannot read the key file | Not with a second account | Not with a second account | CI, with a second account |
 
