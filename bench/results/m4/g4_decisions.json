@@ -1,0 +1,59 @@
+{
+ "key": "d45d718c35375c0fd7786b0e72494a1529eeba6c cc5fce6428a4419a",
+ "machine": {
+  "architecture": "arm64",
+  "cores": 10,
+  "memory_bytes": 17179869184,
+  "model": "Mac16,13",
+  "packages": {
+   "memory-aware-engine": "0.1.0",
+   "mlx": "0.33.0",
+   "mlx-lm": "0.32.2",
+   "transformers": "5.27.1"
+  },
+  "processor": "Apple M4",
+  "python": "3.12.13",
+  "system": "Darwin",
+  "system_version": "27.2.1"
+ },
+ "measurements": {
+  "commit": "d45d718c35375c0fd7786b0e72494a1529eeba6c",
+  "decision_times": {
+   "active": 64,
+   "budget": {
+    "count": 614,
+    "max": 5.455,
+    "p50": 0.375,
+    "p99": 4.822
+   },
+   "decisions": {
+    "count": 6065,
+    "max": 25.495,
+    "p50": 0.341,
+    "p99": 2.3
+   },
+   "engines": 27,
+   "first": {
+    "count": 40,
+    "max": 11.903,
+    "p50": 3.364,
+    "p99": 11.903
+   },
+   "status": {
+    "count": 614,
+    "max": 13.893,
+    "p50": 1.197,
+    "p99": 3.155
+   },
+   "waiting": 1000
+  },
+  "limit_ms": 5.0,
+  "not_tested": [
+   "No default limit was raised. ADR 0023 says what has to be shown first.",
+   "Victim waits under real pressure. The pressure here was simulated."
+  ]
+ },
+ "name": "g4_decisions",
+ "reason": "99 of 100 decisions took at most 2.3 ms with 64 running and 1000 waiting requests. The limit is 5 ms. The gate also needs g4_endurance.",
+ "status": "passed"
+}

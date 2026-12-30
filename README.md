@@ -10,7 +10,7 @@
 memory-aware runs a language model on your own computer and shares it between several programs, such as an editor, a chat app and a review script. It works out how much memory each request needs before it starts it, and keeps room for short questions. It speaks the OpenAI chat API, so programs that let you set their address and key can use it.
 
 > [!IMPORTANT]
-> **In development.** All parts are built and tested together on Linux with a simulated model. The whole service has not yet run with a real model, on a Mac, on Windows or on any GPU. The only speed result is one benchmark of the engine on one Mac. See [Status](#status).
+> **In development.** The whole service has run with a real model on one Mac, a MacBook Air M4 with 16 GB. It has never run with a real model on Linux or Windows, or on an NVIDIA GPU. The only speed result is one benchmark on that Mac. See [Status](#status).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/status-page-dark.png">
@@ -46,7 +46,7 @@ A developer starts a long code review, then asks the editor a short question. Th
 | Other programs need memory | The service slows down under memory pressure, says so, and recovers |
 | Plans change while work is running | An operator can change the memory budget, pause a group or change the class of a waiting request. A change that is not safe is refused, and running work stays as it is |
 
-Other local servers already group requests and limit memory. Whether this one serves short questions better still has to be measured.
+Other local servers already group requests and limit memory. Whether this one serves short questions better was measured for one workload on one Mac, see [Status](#status).
 
 ## Features
 
@@ -118,7 +118,7 @@ curl -N http://127.0.0.1:9000/v1/chat/completions \
   -d '{"model": "coder", "stream": true, "messages": [{"role": "user", "content": "Say hello."}]}'
 ```
 
-While it waits, lines such as `: queued reason=wait_memory` arrive. [Clients](docs/guide/clients.md) has more examples, all supported fields and every error.
+The service does not support tools, so some programs need a setting first: Chat mode in Continue, and Function Calling set to Legacy in Open WebUI. While a request waits, lines such as `: queued reason=wait_memory` arrive. [Clients](docs/guide/clients.md) has more examples, all supported fields and every error.
 
 ## How it works
 
@@ -205,11 +205,11 @@ All start with `uv run`.
 | | State |
 | --- | --- |
 | All 25 work packages | Built and merged |
-| Automatic tests | Pass on Linux, with a simulated and a tiny random model. The complete code has not run on macOS or Windows yet |
+| Automatic tests | Pass on macOS, Linux and Windows, with a simulated and a tiny random model |
 | **G1:** faster first replies than a simple queue and plain MLX-LM | Passed on 2026-12-26 on a MacBook Air M4, at the second attempt. See below |
-| **G2:** the whole service with real clients | Open. Tested with a simulated model only |
+| **G2:** the whole service with real clients | Passed on 2026-12-30 on the same Mac, with Continue and Open WebUI. Both needed a setting. See below |
 | **G3:** all three systems, with a real model and NVIDIA GPUs | Open. No such computer has run it |
-| **G4:** decisions within 5 ms under heavy load, and an 8-hour run | Open. On a shared Linux machine, 99 of 100 decisions took at most 7.2 ms |
+| **G4:** decisions within 5 ms under heavy load, and an 8-hour run | Passed on 2026-12-30 on the same Mac: 99 of 100 decisions took at most 2.3 ms, and memory changed by 0.14% in 8 hours |
 
 A gate passes only with a measurement on real hardware. `uv run python -m bench.final` lists the tests for the reference Mac and starts them one by one. The [final test guide](docs/guide/final-test.md) explains it.
 
@@ -221,6 +221,12 @@ A gate passes only with a measurement on real hardware. `uv run python -m bench.
 - MLX-LM became slower during the test, by more than the protocol proposes to accept. The difference was too large for that to change the result.
 
 [ADR 0010](docs/adr/0010-g1-decision.md) has both results.
+
+**What G2 and G4 showed.** The limits:
+
+- With its default settings, Open WebUI was refused, because it sends tools.
+- Seven of nine requests from Continue waited longer than 30 seconds and expired. The 7B model and VS Code left about 2.4 GB of 16 GB free.
+- Memory pressure was simulated in the 8-hour run. Offline use was tested by blocking downloads, not with the network switched off.
 
 There is no installer to download yet. [Packaging](docs/handoff/WP-24.md) says how to build one.
 

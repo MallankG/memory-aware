@@ -1,0 +1,87 @@
+{
+ "key": "d45d718c35375c0fd7786b0e72494a1529eeba6c cc5fce6428a4419a",
+ "machine": {
+  "architecture": "arm64",
+  "cores": 10,
+  "memory_bytes": 17179869184,
+  "model": "Mac16,13",
+  "packages": {
+   "memory-aware-engine": "0.1.0",
+   "mlx": "0.33.0",
+   "mlx-lm": "0.32.2",
+   "transformers": "5.27.1"
+  },
+  "processor": "Apple M4",
+  "python": "3.12.13",
+  "system": "Darwin",
+  "system_version": "27.2.1"
+ },
+ "measurements": {
+  "change_percent": 0.139,
+  "commit": "d45d718c35375c0fd7786b0e72494a1529eeba6c",
+  "interrupted_runs_before": 0,
+  "limit_percent": 2.0,
+  "model": "coder-7b",
+  "not_tested": [
+   "Real memory pressure during the long run. It was simulated."
+  ],
+  "run": {
+   "after": {
+    "other_processes": 53067776,
+    "pools": {
+     "unified": 4554723312
+    },
+    "total": 4607791088,
+    "total_with_reusable_buffers": 5360078832,
+    "workers_resident": 3806461952
+   },
+   "before": {
+    "other_processes": 49291264,
+    "pools": {
+     "unified": 4552101896
+    },
+    "total": 4601393160,
+    "total_with_reusable_buffers": 5050961928,
+    "workers_resident": 3379904512
+   },
+   "done": {
+    "canceled": 102,
+    "critical": 3,
+    "hung_up": 143,
+    "killed": 1,
+    "warning": 23
+   },
+   "endings": {
+    "completed": 1852,
+    "critical_pressure": 9,
+    "device_unavailable": 17,
+    "queue_full": 572,
+    "request_canceled": 97
+   },
+   "highest_in_use": {
+    "unified": 7495465881
+   },
+   "highest_over_budget": 0,
+   "lasted_s": 28800.2,
+   "ledger_empty": true,
+   "left": {
+    "groups": 0,
+    "requests": 0,
+    "reserved": {
+     "unified": 0
+    }
+   },
+   "most_requests": 24,
+   "planned_s": 28800.0,
+   "problem": "",
+   "sent": {
+    "chat": 781,
+    "editor": 1640,
+    "review": 265
+   }
+  }
+ },
+ "name": "g4_endurance",
+ "reason": "8 hours of mixed work with coder-7b. Memory changed by +0.14% and the ledger was empty.",
+ "status": "passed"
+}

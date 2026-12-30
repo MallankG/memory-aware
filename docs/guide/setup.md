@@ -2,7 +2,7 @@
 
 | System | State |
 | --- | --- |
-| macOS 15 or newer, Apple silicon | Works from a source checkout. Not yet run as a whole with a real model |
+| macOS 15 or newer, Apple silicon | Works from a source checkout. Tested as a whole with the 7B model on one MacBook Air M4 |
 | Linux x86_64 | The same, with llama.cpp. Never run on a GPU |
 | Windows 11 x86_64 | The same, with llama.cpp. Never run on a GPU |
 | Installers | None to download yet. [WP-24](../handoff/WP-24.md) says how to build one |
@@ -54,7 +54,7 @@ Close other programs first.
 uv run engine calibrate coder
 ```
 
-The service needs these numbers to work out what fits. You do this once for each model. The 7B model is *estimated* to take about 24 minutes. If the time limit of 30 minutes is reached, run the command again and it continues.
+The service needs these numbers to work out what fits. You do this once for each model. The 7B model took about 30 minutes on a MacBook Air M4 and reached the time limit. The service could then already be used. If the time limit of 30 minutes is reached, run the command again and it continues.
 
 ### 6. Create keys
 

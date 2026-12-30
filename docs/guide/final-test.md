@@ -27,21 +27,21 @@ The command checks all this itself. It says what to fix and starts nothing until
 | Test | Answers | Time |
 | --- | --- | --- |
 | `g4_decisions` | First part of gate G4: 99 of 100 decisions take at most 5 ms with 64 running and 1,000 waiting requests | Minutes |
-| `correctness` | Does the engine write what the model says? Fixed prompts alone, in a group and with unmodified MLX-LM, and the backend tests on the real model | Not timed yet |
-| `memory` | Does the service stay in its budget under mixed work, and give memory back? | Not timed yet |
-| `pressure` | Overload and simulated pressure on the real model, and the pressure signal of macOS | Not timed yet |
-| `g1_padding` | Gate G1: peak memory when long and short prompts share a group | Not timed yet. Can pause |
-| `g1_uniform` | Gate G1: total speed with many equal jobs | Not timed yet. Can pause |
+| `correctness` | Does the engine write what the model says? Fixed prompts alone, in a group and with unmodified MLX-LM, and the backend tests on the real model | About 2 minutes |
+| `memory` | Does the service stay in its budget under mixed work, and give memory back? | About 2 minutes |
+| `pressure` | Overload and simulated pressure on the real model, and the pressure signal of macOS | About 11 minutes |
+| `g1_padding` | Gate G1: peak memory when long and short prompts share a group | About 1 hour 15 minutes. Can pause |
+| `g1_uniform` | Gate G1: total speed with many equal jobs | About 1 hour 15 minutes. Can pause |
 | `g1_mixed` | Gate G1: how long short questions wait while a review arrives every minute | About 1 hour 40 minutes a round, 5 rounds. Can pause |
-| `g2_service` | Gate G2: the demonstration, the OpenAI Python client and curl, a killed worker, a lost pressure signal, privacy, no outside connections. It also needs [two real clients](#two-real-clients) that you try yourself | Not timed yet. Can pause |
-| `g3_platforms` | Gate G3: the demonstration on each system. The gate also needs a Linux and a Windows computer with an NVIDIA GPU | Not timed yet. Can pause |
-| `g4_service` | Two models with one budget, a lower budget during a review, a paused reply, and a scrape every second. No gate needs it | Not timed yet. Can pause |
+| `g2_service` | Gate G2: the demonstration, the OpenAI Python client and curl, a killed worker, a lost pressure signal, privacy, no outside connections. It also needs [two real clients](#two-real-clients) that you try yourself | About 6 to 8 minutes. Can pause |
+| `g3_platforms` | Gate G3: the demonstration on each system. The gate also needs a Linux and a Windows computer with an NVIDIA GPU | About 25 minutes on the Mac. Can pause |
+| `g4_service` | Two models with one budget, a lower budget during a review, a paused reply, and a scrape every second. No gate needs it | About 2 minutes. Can pause |
 | `g4_short_run` | Two hours of mixed work. It finds a leak early, but it does not close gate G4 | 2 hours and preparation, in one piece |
 | `g4_endurance` | Last part of gate G4: 8 hours of mixed work end with the memory of the start, within 2%, and an empty ledger | 8 hours and preparation, in one piece. Starts only with `--long` |
 
 Gate G1 passes only if all three of its tests pass. The first test that needs the model also measures its memory, which can take half an hour. The result is kept for the others.
 
-The times are estimates. After a test has run, the list shows the time it really took.
+The times are from the reference Mac, some with the memory of the model already measured. After a test has run, the list shows the time it really took.
 
 `g4_endurance` fits into one night. Leave the Mac on power with the lid open.
 
