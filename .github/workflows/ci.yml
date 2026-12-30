@@ -11,10 +11,22 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
+    name: ${{ matrix.part }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
+        # The full suite in five parts, each on a machine of its own, because the tests of the
+        # whole service measure time and must not share one. "rest" is everything that the other
+        # parts leave out, so a new folder of tests is never forgotten.
+        part: [load, platforms, service, gateway, rest]
+        include:
+          - { part: load, tests: tests/e2e/platforms/test_load.py }
+          - { part: platforms, tests: tests/e2e/platforms --ignore=tests/e2e/platforms/test_load.py }
+          - { part: service, tests: tests/e2e --ignore=tests/e2e/platforms }
+          - { part: gateway, tests: tests/gateway tests/bench tests/worker }
+          - part: rest
+            tests: tests --ignore=tests/e2e --ignore=tests/gateway --ignore=tests/bench --ignore=tests/worker
     runs-on: ${{ matrix.os }}
     # The first build of llama.cpp takes several minutes. setup-uv caches the result.
     timeout-minutes: 45
@@ -23,7 +35,9 @@ jobs:
       # A cached build must also run on another runner's processor.
       CMAKE_ARGS: -DGGML_NATIVE=OFF
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v7
         with:
           # An older cache with the same key would never be replaced. Change this together with
@@ -31,11 +45,12 @@ jobs:
           cache-suffix: llamacpp-portable
       - run: uv sync --extra mlx --extra llamacpp
       - run: uv run --no-sync ruff format --check .
+        if: matrix.part == 'rest'
       - run: uv run --no-sync ruff check .
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'rest' }}
       - run: uv run --no-sync mypy
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'rest' }}
       - run: uv run --no-sync lint-imports
-        if: ${{ !cancelled() }}
-      - run: uv run --no-sync pytest
+        if: ${{ !cancelled() && matrix.part == 'rest' }}
+      - run: uv run --no-sync pytest ${{ matrix.tests }}
         if: ${{ !cancelled() }}
